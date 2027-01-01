@@ -70,6 +70,7 @@ use crate::globe::{self, Ball, Hanger, Hung};
 use crate::grasp::{GoesAlong, Graspable, Handhold, InHand, Kind, Lifts, PutBack, Released, Waits};
 use crate::hand::{BoardEdge, Carry, HandPlugin, Hands, Held, LIFT, PointerOnBoard, Rest, Route};
 use crate::highlight::{Lit, Outline, Tone};
+use crate::kinds::Kinds;
 use crate::landmarks;
 use crate::look::{self, MaterialSpec, seat_paint};
 use crate::map_zoom::{self, MapZoom};
@@ -1388,10 +1389,8 @@ struct Kit {
     /// What the game's look says of a piece given up (`GivesLook`), and nothing else of its
     /// action panel.
     panel: crate::appearance::ActionPanelLook,
-    /// The piece a choice stands for where its selections name none, by the choice's value, as
-    /// the game's look says on its action panel (`ActionIcon::pieces`): what a move of it is
-    /// shown putting down.
-    choice_pieces: HashMap<String, String>,
+    /// The game's kinds of piece, and which of them have a model.
+    kinds: Kinds,
     /// The kind of piece a move of each kind leaves where it started, where the game's look
     /// says (a disc dropped in a ring that moves on).
     leaves: HashMap<String, String>,
@@ -1924,8 +1923,14 @@ impl Kit {
         self.bowls.contains_key(color).then_some(color)
     }
 
+    /// How a piece of kind `id` is drawn: by its model, or as the generic stone. A piece that stands on the board is
+    /// there whatever the look knows of it, so one the look left out among those it has models for is a stone too,
+    /// and the log says so; what a move would put down is never that (`Kinds::put_down`).
     fn piece(&self, id: &str) -> &PieceKit {
-        self.pieces.get(id).unwrap_or(&self.stone)
+        self.pieces.get(id).unwrap_or_else(|| {
+            self.kinds.unknown(id);
+            &self.stone
+        })
     }
 
     /// What a piece of this kind in this color word wears: its own material (the copy its
@@ -1988,6 +1993,9 @@ impl Kit {
     fn source_for(&self, choice: &Gesture, yours: &str) -> Option<(String, String)> {
         let pools = self.supply.get(yours).map_or(&[][..], Vec::as_slice);
         let pool = if choice.kind == "piece" {
+            if !self.kinds.draws(&choice.value) {
+                return None;
+            }
             if let Some(color) = self.bowl_of(&choice.value, yours) {
                 return Some((color.to_string(), choice.value.clone()));
             }
@@ -2002,9 +2010,14 @@ impl Kit {
 
     /// Where what a selection placing something comes from, and the kind of piece: by the first
     /// of its gestures that names a source.
-    fn source_of_placing(&self, s: &LegalSelection, yours: &str) -> Option<(String, String)> {
+    fn source_of_placing(
+        &self,
+        turn: &Turn,
+        s: &LegalSelection,
+        yours: &str,
+    ) -> Option<(String, String)> {
         let (source, piece) = s.gestures.iter().find_map(|g| self.source_for(g, yours))?;
-        Some((source, s.piece.clone().unwrap_or(piece)))
+        Some((source, turn.piece_put_down(s).map_or(piece, String::from)))
     }
 
     /// Where a fence on the side between `a` and `b` stands, if both are on the board.
@@ -7386,17 +7399,7 @@ fn build_board(
             .look
             .and_then(|l| l.action_panel.as_ref()?.offer.clone())
             .unwrap_or_default(),
-        choice_pieces: tools
-            .look
-            .and_then(|l| l.action_panel.as_ref())
-            .map(|panel| {
-                panel
-                    .icons
-                    .iter()
-                    .flat_map(|icon| icon.pieces.clone())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        kinds: Kinds::of(&table.info, tools.look),
         leaves: tools
             .look
             .map(|l| {
@@ -10220,7 +10223,7 @@ fn show_turn(
     }
     if let Some(t) = carrying {
         for (s, nth) in nth_placed(t) {
-            if let (Some(cell), Some(piece)) = (s.to.as_deref(), s.piece.as_deref()) {
+            if let (Some(cell), Some(piece)) = (s.to.as_deref(), t.piece_put_down(s)) {
                 shown
                     .entry(cell.to_string())
                     .or_default()
@@ -10398,7 +10401,7 @@ fn show_turn(
     // What the move being built puts down, see-through: where a crowd stands, among the others
     // where it will stand once it is there (`crowd_coming`), as large as it will then be.
     let mut by_hand: Vec<(&str, &str)> = (turn.placings())
-        .filter_map(|s| Some((s.to.as_deref()?, out_of_button(turn, s, kit, in_flight)?)))
+        .filter_map(|s| Some((s.to.as_deref()?, out_of_button(turn, s, in_flight)?)))
         .map(|(cell, f)| (cell, f.piece.as_str()))
         .collect();
     let mut in_flight = flown_to(kit, in_flight);
@@ -10493,10 +10496,10 @@ fn coming<'a>(
     // aimed at where it stands).
     let aimed = kit.aimed.as_deref();
     // A selection made that names no piece puts down what its own choice stands for, never what
-    // one that could follow it would.
-    let mut shown: Vec<(&str, crate::play::Arriving, Vec<&LegalSelection>)> = turn
+    // one that could follow it would: only what is under the pointer may be what is in hand.
+    let mut shown: Vec<(&str, crate::play::Arriving, Option<&str>)> = turn
         .shown_placed()
-        .map(|(cell, arriving, by)| (cell, arriving, vec![by]))
+        .map(|(cell, arriving)| (cell, arriving, None))
         .collect();
     // Under the pointer too, where a click would put something (not where it would pick one up).
     // Not before anything is in hand, where what would go there comes from a bowl or the
@@ -10509,7 +10512,7 @@ fn coming<'a>(
     // Nor where a click could place one of several kinds (Courtfall's tiles, chosen on the panel
     // once the hex is clicked): which is not known yet.
     let one_kind = |cell: &str| {
-        let mut kinds = turn.could_place(cell).filter_map(|s| s.piece.as_deref());
+        let mut kinds = (turn.could_place(cell)).filter_map(|s| turn.piece_put_down(s));
         kinds.next().is_none_or(|first| kinds.all(|k| k == first))
     };
     // Where the piece every click moves would go, but not where a click acts on another piece
@@ -10526,16 +10529,14 @@ fn coming<'a>(
             || (one_kind(cell)
                 && !turn
                     .could_place(cell)
-                    .any(|s| kit.source_of_placing(s, color).is_some())))
+                    .any(|s| kit.source_of_placing(turn, s, color).is_some())))
     {
-        let mut by = turn.begun_by_click(cell);
-        by.retain(|s| s.to.as_deref() == Some(cell));
-        shown.push((cell, arriving, by));
+        shown.push((cell, arriving, in_hand.as_deref()));
     }
     // What is placed from a bowl is carried there solid (`bowl_stones`), not shown see-through.
     let from_bowls: Vec<&str> = turn
         .placings()
-        .filter(|s| kit.source_of_placing(s, color).is_some())
+        .filter(|s| kit.source_of_placing(turn, s, color).is_some())
         .filter_map(|s| s.to.as_deref())
         .collect();
     // Nor what is placed from the stock beside the board: it is carried there (`show_tints`).
@@ -10545,8 +10546,7 @@ fn coming<'a>(
         .map(|stock| {
             turn.placings()
                 .filter(|s| {
-                    s.piece
-                        .as_ref()
+                    turn.piece_put_down(s)
                         .is_some_and(|p| stock.slots.iter().any(|(k, _)| k == p))
                 })
                 .filter_map(|s| s.to.as_deref())
@@ -10557,42 +10557,27 @@ fn coming<'a>(
         !from_stock.contains(cell) && !from_bowls.contains(cell) && !in_flight.contains(cell)
     });
     let mut out = Vec::new();
-    // The kind of piece that would stand there: the one the selections name, the one that would
+    // The kind of piece that would stand there: the one the selections say, the one that would
     // come from where they say, or what the move aims.
-    for (cell, coming, by) in shown {
+    for (cell, coming, held) in shown {
         // Where the move aims, what the look says it puts there, or nothing.
         if coming.aimed && aimed.is_none() {
             continue;
         }
-        // A selection's piece is what arrives only when it is a kind of piece: a move made by
-        // a card names the card there, and what arrives is the piece standing where it starts.
-        let a_piece = |id: &&str| {
-            kit.pieces.contains_key(*id) || table.info.pieces.iter().any(|p| p.id == *id)
-        };
-        // A choice of the action panel the selections there are made by, where the look names
-        // the piece it stands for (a worker hired, whose selection names none).
-        let named = || {
-            by.iter()
-                .flat_map(|s| &s.gestures)
-                .filter(|g| g.kind == "action")
-                .find_map(|g| kit.choice_pieces.get(&g.value))
-                .map(String::as_str)
-        };
         let id = if coming.aimed {
             aimed
         } else {
-            coming
-                .piece
-                .filter(a_piece)
+            // A move made by a card names the card, and what arrives is the piece standing where
+            // it starts.
+            (coming.piece)
                 .or_else(|| Some(cells.get(coming.from?)?.last()?.piece.as_str()))
                 // What is in hand, when the selections do not say (Fendo's pawn, added).
-                .or(in_hand.as_deref())
-                .or_else(named)
+                .or(held)
         }
         .unwrap_or_default();
         // Never the client's own stone for a piece nothing names, where the game's look gives
         // its pieces models of their own: it would stand for none of them.
-        if id.is_empty() && !kit.pieces.is_empty() {
+        if id.is_empty() && kit.kinds.have_models() {
             continue;
         }
         out.push((cell, id.to_string()));
@@ -10993,15 +10978,13 @@ const BUTTON: &str = "button";
 fn out_of_button<'f>(
     turn: &Turn,
     s: &LegalSelection,
-    kit: &Kit,
     taken: impl IntoIterator<Item = &'f FromBowl>,
 ) -> Option<&'f FromBowl> {
-    let named = || (s.gestures.iter()).find_map(|g| kit.choice_pieces.get(&g.value));
-    let piece = s.piece.as_ref().or_else(named)?;
+    let piece = turn.piece_put_down(s)?;
     let let_go = turn.in_hand_choice().is_none() && turn.made.last() == Some(s);
     taken.into_iter().find(|f| {
         let there = f.cell.is_some() && f.cell == s.to;
-        f.source == BUTTON && f.piece == *piece && (there || let_go && f.cell.is_none())
+        f.source == BUTTON && f.piece == piece && (there || let_go && f.cell.is_none())
     })
 }
 
@@ -11060,7 +11043,7 @@ fn taken_from(turn: Option<&Turn>, kit: &Kit, yours: &str, source: &str) -> usiz
     let placed = turn
         .placings()
         .filter(|s| {
-            kit.source_of_placing(s, yours)
+            kit.source_of_placing(turn, s, yours)
                 .is_some_and(|(from, _)| from == source)
         })
         .count();
@@ -11103,9 +11086,8 @@ fn bowl_stones(
     let of_button = (drag.out_of_button())
         .filter(|(choice, _)| turn.in_hand_choice() == Some(choice))
         .and_then(|(choice, at)| {
-            let named = kit.choice_pieces.get(&choice.value).map(String::as_str);
             let at = stands.affine().inverse().transform_point3(at);
-            Some((turn.brings(choice, named)?, at))
+            Some((turn.brings(choice)?, at))
         });
     let yours = table.yours().map_or("", |s| s.color.as_str());
     let placing = placing_color(table);
@@ -11159,10 +11141,10 @@ fn bowl_stones(
         let cell = s.to.as_deref().unwrap_or_default();
         // From a bowl or the supply.
         let by_hand = || {
-            let taken = out_of_button(turn, s, kit, &all)?;
+            let taken = out_of_button(turn, s, &all)?;
             Some((taken.source.clone(), taken.piece.clone()))
         };
-        let Some((source, id)) = kit.source_of_placing(s, yours).or_else(by_hand) else {
+        let Some((source, id)) = kit.source_of_placing(turn, s, yours).or_else(by_hand) else {
             continue;
         };
         let id = id.as_str();
@@ -11315,16 +11297,21 @@ fn bowl_stones(
     // over its bowl, where it has one, as a stone taken from it is; with none, nothing is held, but for a hand
     // to take.
     let own = turn.auto_hand();
+    let named = own.filter(|piece| !piece.is_empty());
+    let unnamed = own.filter(|piece| piece.is_empty());
+    let unnamed = unnamed.and_then(|_| kit.kinds.unnamed());
     let to_take = || {
-        let only = || Some(table.info.pieces.first()?.id.as_str());
-        let piece = own.filter(|_| hands.is_some())?;
-        let piece = Some(piece).filter(|p| !p.is_empty()).or_else(only)?;
+        let piece = named.or(unnamed).filter(|_| hands.is_some())?;
         Some((HAND.to_string(), piece.to_string()))
     };
-    let auto = (own.or(leaving))
+    let auto = (named.or(leaving))
         .and_then(|piece| {
             let (source, _) = kit.source_for(&Gesture::piece(piece), yours)?;
             Some((source, piece.to_string()))
+        })
+        .or_else(|| {
+            let bowl = kit.bowl_of(unnamed?, yours)?;
+            Some((bowl.to_string(), unnamed?.to_string()))
         })
         .or_else(to_take);
     // A click on what was chosen puts it back, as one on its source does; on the stone the
@@ -14832,6 +14819,113 @@ wood = "contrast"
             assert_eq!(wood_of(&mut app, "b2"), "teak");
         }
 
+        /// A turn told of the kinds of piece of the game shown, as the client's own are (`play::start_turn`).
+        fn knows_its_kinds(app: &mut App, turn: &mut crate::play::Turn) {
+            let mut kits = app.world_mut().query::<&Kit>();
+            turn.kinds = kits.single(app.world()).unwrap().kinds.clone();
+        }
+
+        /// The models shown see-through, and the kinds of piece that wait in hand or went from there, in `app`'s
+        /// game of `id`, where all a click may do is to use `piece` on a1 or c3, by the choice of that name: with
+        /// the pointer over c3, and once that is clicked. There are hands for what waits.
+        fn shown_using(
+            app: &mut App,
+            id: &str,
+            kinds: &[&str],
+            piece: Option<&str>,
+        ) -> [(Vec<Handle<Mesh>>, Vec<String>); 2] {
+            use crate::net::api::PieceDef;
+
+            app.init_resource::<crate::grasp::Hands>();
+            let mut table = grid_table(id, &[]);
+            white_is_yours(&mut table);
+            table.info.pieces = (kinds.iter())
+                .map(|id| serde_json::from_value::<PieceDef>(serde_json::json!({"type": id})))
+                .collect::<Result<_, _>>()
+                .unwrap();
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            app.update();
+            let uses = |to: &str| {
+                let choice = ("action", piece.unwrap_or("use"));
+                let mut uses = option(&[choice, ("pos", to)], None);
+                uses.notation = format!("use {to}");
+                (uses.to, uses.piece) = (Some(to.into()), piece.map(String::from));
+                uses
+            };
+            let mut turn = tak_turn(vec![uses("a1"), uses("c3")]);
+            knows_its_kinds(app, &mut turn);
+            app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+            app.world_mut().resource_mut::<Hovering>().0 = Some("c3".into());
+            let shown = |app: &mut App| {
+                app.update();
+                let mut ghosts = app.world_mut().query_filtered::<&Mesh3d, With<Ghost>>();
+                let ghosts = ghosts.iter(app.world()).map(|m| m.0.clone()).collect();
+                let mut held = app.world_mut().query::<&FromBowl>();
+                let held = held.iter(app.world()).map(|f| f.piece.clone()).collect();
+                (ghosts, held)
+            };
+            let over = shown(app);
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            let turn = watch.turn.as_mut().unwrap();
+            turn.gesture(&Gesture::pos("c3"));
+            assert_eq!(turn.made_notations(), ["use c3"]);
+            [over, shown(app)]
+        }
+
+        /// A card or an ability is no kind of piece: where its use is all that is left to click, nothing says what
+        /// arrives, unless the look says what its choice stands for.
+        #[test]
+        fn what_names_an_ability_and_no_piece_is_shown_as_nothing_and_never_as_a_stone() {
+            let kinds = ["king", "rook", "pawn"];
+            let nothing = (vec![], vec![]);
+            let forage = Some("forage");
+            let mut app = with_crowd_look("");
+            assert_eq!(
+                shown_using(&mut app, "t-crowd", &kinds, forage),
+                [nothing.clone(), nothing.clone()]
+            );
+            // Nor where it names nothing at all: which of the game's pieces would it be?
+            let mut app = with_crowd_look("");
+            assert_eq!(
+                shown_using(&mut app, "t-crowd", &kinds, None),
+                [nothing.clone(), nothing]
+            );
+            // The look says that this one's choice stands for a pawn.
+            let mut app = with_crowd_look(
+                "[[action_panel.icons]]\nactions = [\"x\"]\npieces = { forage = \"pawn\" }",
+            );
+            let [over, made] = shown_using(&mut app, "t-crowd", &kinds, forage);
+            let mut kits = app.world_mut().query::<&Kit>();
+            let pawn = kits.single(app.world()).unwrap().pieces["pawn"]
+                .mesh
+                .clone();
+            assert_eq!(over, (vec![pawn.clone()], vec!["pawn".to_string()]));
+            assert_eq!(made.0, [pawn]);
+        }
+
+        /// A game whose pieces are stones shows them, one with no look whatever a selection calls them.
+        #[test]
+        fn a_game_of_stones_still_shows_its_stone() {
+            for (id, kinds, piece) in [
+                ("go-9x9", &["stone"][..], Some("stone")),
+                ("hex-11", &["stone"], Some("stone")),
+                ("no-look", &["disc", "ring"], Some("ring")),
+                ("no-look", &["disc", "ring"], Some("forage")),
+                ("no-look", &[], None),
+            ] {
+                let mut app = with_looks();
+                let [(over, held), _] = shown_using(&mut app, id, kinds, piece);
+                let mut kits = app.world_mut().query::<&Kit>();
+                let kit = kits.single(app.world()).unwrap();
+                let named = piece.filter(|p| kinds.contains(p));
+                let stone = kit.piece(named.unwrap_or_default()).mesh.clone();
+                assert_eq!(stone, kit.stone.mesh, "{id}: a stone is its model too");
+                assert_eq!(held.len(), 1, "{id} {piece:?}: one waits for a hand");
+                // One taken from a bowl is carried from there, and shown where it would go too.
+                assert_eq!(over, [stone], "{id} {piece:?}");
+            }
+        }
+
         #[test]
         fn a_piece_moved_by_a_card_is_shown_as_itself_where_it_would_go() {
             use crate::net::api::{LegalSelection, Selections};
@@ -14875,6 +14969,7 @@ wood = "contrast"
                 value: "card-q".into(),
             });
             turn.gesture(&Gesture::pos("a1"));
+            knows_its_kinds(&mut app, &mut turn);
             app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
             app.world_mut().resource_mut::<Hovering>().0 = Some("a2".into());
             app.update();
@@ -26007,6 +26102,7 @@ tint = [0.7, 0.6, 0.4]
                 turn.gesture(&act);
                 turn.gesture(&Gesture::pos("c3"));
                 assert_eq!(turn.made_notations(), ["hire c3"]);
+                knows_its_kinds(&mut app, &mut turn);
                 app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
                 app.update();
                 let mut kits = app.world_mut().query::<&Kit>();

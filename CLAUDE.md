@@ -1404,6 +1404,12 @@ A game's own rules and its players' words keep their terms.
   kind of piece of the same pool in hand; the camera leaves it alone then, `camera::WheelTaken`)
   and the panel's buttons into gestures and commands. Picking is Bevy's mesh
   picking with markers: only what is `Pickable` is picked, through a `MeshPickingCamera`.
+- `src/kinds.rs`: what a selection puts down, a kind of piece the client can draw or nothing (`Kinds`, held by the
+  turn and by the board's kit). **The one place that says**: a selection's `piece` may name a card or an ability, so
+  **nothing else takes it for a kind of piece**; ask `Turn::piece_put_down` (or `Kinds::put_down`), and show nothing
+  where it says none. The generic stone stands for a piece only in a game whose look has no models; where it has some,
+  a name without one is logged once a run (`Kinds::unknown`), and only a piece that is on the board is drawn as a
+  stone. No Bevy systems in it.
 - `src/alike.rs`: like pieces of a store, one another's stand-ins (`stand_ins`, no Bevy in it): a
   region whose pieces are all alike and that no selection offered goes into, of which the
   server names one position (a pool of marbles); a click or a press on another of them is the

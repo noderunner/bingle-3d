@@ -47,7 +47,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::action_panel::{self, Key, Now, Opened, Pictures, PointedElsewhere, Press, Slot, bar};
-use crate::appearance::Appearances;
 use crate::board::{BOARD_HEIGHT, BoardOutline, BoardRoot};
 use crate::emblems::Emblem;
 use crate::grasp::{Brings, Hands};
@@ -1401,13 +1400,10 @@ fn point(
 /// the board, and the one lit once that is chosen.
 fn bring(
     mut commands: Commands,
-    (watch, appearances): (Option<Res<WatchStatus>>, Option<Res<Appearances>>),
+    watch: Option<Res<WatchStatus>>,
     buttons: Query<(Entity, Ref<SlabButton>, Option<&Brings>)>,
 ) {
     let Some(watch) = watch else { return };
-    let icons = (watch.table.as_ref().zip(appearances.as_ref()))
-        .and_then(|(table, looks)| looks.for_game(&table.info.id)?.action_panel.as_ref())
-        .map_or(&[][..], |panel| &panel.icons);
     for (entity, button, was) in &buttons {
         if !watch.is_changed() && !button.is_changed() {
             continue;
@@ -1418,10 +1414,7 @@ fn bring(
             Press::Nothing if button.slot.on => turn.in_hand_choice(),
             _ => None,
         });
-        let brings = turn.zip(choice).filter(|(turn, choice)| {
-            let named = icons.iter().find_map(|i| i.pieces.get(&choice.value));
-            turn.brings(choice, named.map(String::as_str)).is_some()
-        });
+        let brings = (turn.zip(choice)).filter(|(turn, choice)| turn.brings(choice).is_some());
         match brings.map(|(_, choice)| Brings(choice.clone())) {
             Some(brings) if was != Some(&brings) => {
                 commands.entity(entity).insert(brings);
@@ -1636,11 +1629,14 @@ mod tests {
                 option("hail-imp", Some("imp"), None),
                 option("raise", None, None),
                 option("push", Some("imp"), Some("a1")),
+                // An ability used on a position, which names itself and no piece.
+                option("forage", Some("forage"), None),
             ],
             complete: false,
             may_end: false,
             state: None,
         });
+        turn.kinds = crate::kinds::tests::kinds(&["imp"], &[]);
         let mut app = App::new();
         app.init_resource::<WatchStatus>();
         app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
@@ -1652,6 +1648,7 @@ mod tests {
             slot(Key::Icon(1), "Raise", act("raise")),
             slot(Key::Icon(2), "Push", act("push")),
             call,
+            slot(Key::Icon(3), "Forage", act("forage")),
         ]
         .map(|slot| app.world_mut().spawn(SlabButton::for_test(slot)).id());
         app.update();
@@ -1660,7 +1657,7 @@ mod tests {
             value: "hail-imp".into(),
         };
         let brings = |app: &App| spawned.map(|e| app.world().get::<Brings>(e).map(|b| b.0.clone()));
-        assert_eq!(brings(&app), [Some(hail.clone()), None, None, None]);
+        assert_eq!(brings(&app), [Some(hail.clone()), None, None, None, None]);
         // Chosen by a click, the choice is its lit icon's.
         let turn = &mut app.world_mut().resource_mut::<WatchStatus>().turn;
         turn.as_mut().unwrap().gesture(&hail);
@@ -1669,7 +1666,7 @@ mod tests {
             (button.slot.press, button.slot.on) = (Press::Nothing, on);
         }
         app.update();
-        assert_eq!(brings(&app), [None, None, None, Some(hail)]);
+        assert_eq!(brings(&app), [None, None, None, Some(hail), None]);
         // With no name for what a choice stands for but the look's.
         let mut raises = Turn::new(1);
         let raise = |to: &str| LegalSelection {
@@ -1694,11 +1691,9 @@ mod tests {
             state: None,
         });
         let choice = raise("a2").gestures[0].clone();
-        assert_eq!(raises.brings(&choice, None), None);
-        assert_eq!(
-            raises.brings(&choice, Some("tower")).as_deref(),
-            Some("tower")
-        );
+        assert_eq!(raises.brings(&choice), None);
+        raises.kinds = crate::kinds::tests::kinds(&["tower"], &[("raise", "tower")]);
+        assert_eq!(raises.brings(&choice).as_deref(), Some("tower"));
     }
 
     fn showing(slots: Vec<Slot>, row: Vec<Slot>) -> Showing {

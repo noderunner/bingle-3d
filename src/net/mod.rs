@@ -3863,6 +3863,30 @@ pub(crate) mod tests {
         assert_eq!(table_of(&app), live);
     }
 
+    /// A turn, and the one begun anew after it, knows which names are kinds of piece by the game's look.
+    #[test]
+    fn a_turn_knows_the_kinds_of_piece_its_games_look_has_models_for() {
+        use crate::appearance::{Appearance, Appearances};
+
+        let (mut app, _requests, _replies) = council_app();
+        let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+        let table = watch.table.as_mut().unwrap();
+        table.state.impulse_seat = Some(1);
+        let look = format!(
+            "games = [\"{}\"]\n[pieces.imp]\nmodel = \"models/chess/pawn.glb\"\n",
+            table.info.id
+        );
+        let look = Appearance::parse(&look).unwrap();
+        app.insert_resource(Appearances(vec![look]));
+        app.add_systems(Update, play::start_turn);
+        app.update();
+        let turn = app.world().resource::<WatchStatus>().turn.clone().unwrap();
+        for turn in [turn.afresh(), turn] {
+            assert!(turn.kinds.draws("imp"));
+            assert!(!turn.kinds.draws("forage"));
+        }
+    }
+
     /// Ana's table of four, at her turn, waiting for the server to say what she may select.
     fn waiting_app() -> (App, Receiver<Request>, Sender<Reply>) {
         let (mut app, requests, replies) = council_app();

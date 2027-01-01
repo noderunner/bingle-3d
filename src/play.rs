@@ -29,6 +29,7 @@ use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::grasp::Hands;
+use crate::kinds::Kinds;
 use crate::map_zoom::MapZoom;
 use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
 use crate::net::session::Problem;
@@ -92,9 +93,10 @@ pub enum Outcome {
     Submit,
 }
 
-/// What a selection would stand on a position: the kind of piece, when the selections say, and
-/// where it comes from, when it moves. `aimed` when it is what follows a move of two parts (an
-/// arrow shot from where a piece landed), which the selections do not name.
+/// What a selection would stand on a position: the kind of piece, when the selections say one the
+/// client can draw (`Turn::piece_put_down`), and where it comes from, when it moves. `aimed` when it
+/// is what follows a move of two parts (an arrow shot from where a piece landed), which the
+/// selections do not name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Arriving<'a> {
     pub piece: Option<&'a str>,
@@ -241,6 +243,8 @@ pub struct Turn {
     /// The actions whose selections put a piece down that the board shows only once the move is
     /// played (the game's look's `[action_panel] unseen`): never see-through where it would go.
     pub unseen: Vec<String>,
+    /// The game's kinds of piece, by which a selection says what it puts down.
+    pub kinds: Kinds,
     /// Whether every selection is the player's to make, even where it is the only one (the
     /// game's look's `[play] choose_alone`): what would be taken for them is a choice of its
     /// own to click. Only what every selection begins with and the player still chooses after
@@ -322,6 +326,7 @@ impl Turn {
             keep: Vec::new(),
             gives: Vec::new(),
             unseen: Vec::new(),
+            kinds: Kinds::default(),
             choose_alone: false,
             at_once: Vec::new(),
             menus: Vec::new(),
@@ -345,13 +350,34 @@ impl Turn {
         self.made.iter().flat_map(new_at)
     }
 
-    /// Those of [`Turn::placed`] that the board shows there before the move is sent (`puts`), what
-    /// lands there, and the selection that puts it there.
-    pub fn shown_placed(&self) -> impl Iterator<Item = (&str, Arriving<'_>, &LegalSelection)> {
-        self.made
-            .iter()
-            .filter(|s| self.puts(s))
-            .flat_map(|s| new_at(s).filter_map(move |at| Some((at, lands(s, at, true)?, s))))
+    /// Those of [`Turn::placed`] that the board shows there before the move is sent (`puts`), and
+    /// what lands there.
+    pub fn shown_placed(&self) -> impl Iterator<Item = (&str, Arriving<'_>)> {
+        let puts = self.made.iter().filter(|s| self.puts(s));
+        puts.flat_map(move |s| new_at(s).filter_map(move |at| Some((at, self.lands(s, at, true)?))))
+    }
+
+    /// The kind of piece a selection puts down, if it says one the client can draw
+    /// (`Kinds::put_down`): what it names may be a card or an ability. None for one that gives
+    /// a piece up: that one goes.
+    pub fn piece_put_down<'a>(&'a self, s: &'a LegalSelection) -> Option<&'a str> {
+        (!self.gives_up(s)).then(|| self.kinds.put_down(s))?
+    }
+
+    /// What lands on `cell` by `s`: what follows its move, once the move has been clicked (or
+    /// made: `moved`), or what it moves or places.
+    fn lands<'s>(&'s self, s: &'s LegalSelection, cell: &str, moved: bool) -> Option<Arriving<'s>> {
+        if s.aim.as_deref() == Some(cell) && moved {
+            return Some(Arriving {
+                aimed: true,
+                ..Arriving::default()
+            });
+        }
+        (s.to.as_deref() == Some(cell)).then(|| Arriving {
+            piece: self.piece_put_down(s),
+            from: s.from.as_deref(),
+            aimed: false,
+        })
     }
 
     /// The pieces the move being built picks up, so the board can show them in the player's
@@ -866,9 +892,9 @@ impl Turn {
     }
 
     /// The kind of piece `choice` puts in the player's hand, made now or made already, to be put down where a click
-    /// then says: all its selections put one new piece down at a position, of the one kind they name, or, where they
-    /// name none, of the kind the look has the choice stand for (`stands_for`).
-    pub fn brings(&self, choice: &Gesture, stands_for: Option<&str>) -> Option<String> {
+    /// then says: all its selections put one new piece down at a position, of the one kind they say
+    /// (`piece_put_down`).
+    pub fn brings(&self, choice: &Gesture) -> Option<String> {
         let mut made = self.clone();
         let taken = made.in_hand_choice() == Some(choice)
             || made.gesture(choice) == Outcome::Changed && made.in_hand_choice() == Some(choice);
@@ -876,7 +902,7 @@ impl Turn {
         if !taken || !made.matching().all(puts) {
             return None;
         }
-        let mut kinds = made.matching().map(|s| s.piece.as_deref().or(stands_for));
+        let mut kinds = made.matching().map(|s| made.piece_put_down(s));
         let first = kinds.next()??;
         kinds
             .all(|kind| kind == Some(first))
@@ -887,7 +913,8 @@ impl Turn {
     /// selection where every click on the board places one piece of that kind, and that is all
     /// it does (Go, Hex, Othello: a stone, waiting over its bowl). Choices that are not clicks
     /// (pass, swap) may be there too; they are the panel's. Empty when the selections do not
-    /// name the kind.
+    /// name the kind, or the game's pieces are all drawn as stones, whatever they are called; none
+    /// when what they name is no kind of piece (an ability used on a position).
     pub fn auto_hand(&self) -> Option<&str> {
         if self.stage != Stage::Choosing
             || self.gestures.len() != self.forced
@@ -912,7 +939,11 @@ impl Turn {
                 return None;
             }
             before = Some(&rest[..click]);
-            let kind = o.piece.as_deref().unwrap_or("");
+            let kind = match self.piece_put_down(o) {
+                Some(kind) => kind,
+                None if o.piece.is_none() || !self.kinds.have_models() => "",
+                None => return None,
+            };
             if piece.is_some_and(|p| p != kind) {
                 return None;
             }
@@ -1067,7 +1098,7 @@ impl Turn {
     }
 
     /// The selections a click on `cell` goes on to that put a piece down (`puts`).
-    pub fn begun_by_click(&self, cell: &str) -> Vec<&LegalSelection> {
+    fn begun_by_click(&self, cell: &str) -> Vec<&LegalSelection> {
         let mut so_far = self.gestures.clone();
         // What is taken up is put down there, its choice made after the click.
         if !self.taken_after_click() {
@@ -1083,7 +1114,7 @@ impl Turn {
 
     /// What `options` would put on `cell`, as far as they agree.
     fn arriving_by<'s>(
-        &self,
+        &'s self,
         options: impl Iterator<Item = &'s LegalSelection>,
         cell: &str,
     ) -> Option<Arriving<'s>> {
@@ -1093,7 +1124,7 @@ impl Turn {
         };
         let mut options = options
             .filter(|s| !self.gives_up(s) && !self.in_a_menu(s))
-            .filter_map(|s| lands(s, cell, clicked(&s.to)));
+            .filter_map(|s| self.lands(s, cell, clicked(&s.to)));
         let mut out = options.next()?;
         for other in options {
             if other.piece != out.piece {
@@ -1256,6 +1287,7 @@ impl Turn {
             keep: self.keep.clone(),
             gives: self.gives.clone(),
             unseen: self.unseen.clone(),
+            kinds: self.kinds.clone(),
             choose_alone: self.choose_alone,
             at_once: self.at_once.clone(),
             menus: self.menus.clone(),
@@ -2159,22 +2191,6 @@ fn new_at(s: &LegalSelection) -> impl Iterator<Item = &str> {
     put.into_iter().chain(s.aim.as_deref())
 }
 
-/// What lands on `cell` by `s`: what follows its move, once the move has been clicked (or made:
-/// `moved`), or what it moves or places.
-fn lands<'s>(s: &'s LegalSelection, cell: &str, moved: bool) -> Option<Arriving<'s>> {
-    if s.aim.as_deref() == Some(cell) && moved {
-        return Some(Arriving {
-            aimed: true,
-            ..Arriving::default()
-        });
-    }
-    (s.to.as_deref() == Some(cell)).then_some(Arriving {
-        piece: s.piece.as_deref(),
-        from: s.from.as_deref(),
-        aimed: false,
-    })
-}
-
 /// How `option` takes up one of `choices` from its gesture `n`: that choice next, or (for a
 /// piece taken `to_place`) a click and then that choice. The click, if any, and the choice.
 fn taking<'o>(
@@ -2332,6 +2348,12 @@ pub(crate) fn start_turn(
                 .map(|g| g.choose.clone())
                 .unwrap_or_default();
             turn.unseen = panel.map(|p| p.unseen.clone()).unwrap_or_default();
+            turn.kinds = (watch.table.as_ref())
+                .map(|t| {
+                    let look = appearances.as_ref().and_then(|a| a.for_game(&t.info.id));
+                    Kinds::of(&t.info, look)
+                })
+                .unwrap_or_default();
             // What a tablet of the player's own slab stands for is clicked there, never taken
             // for them (`slates.rs`).
             if let Some(t) = &watch.table
@@ -2950,6 +2972,27 @@ mod tests {
         sel(cell, Some(cell), &[("piece", "stone"), ("pos", cell)])
     }
 
+    /// A piece given up goes, by whatever name the server says it: it is not one put down where it stood.
+    #[test]
+    fn a_selection_that_gives_a_piece_up_puts_none_down() {
+        let lose = |piece: &str| LegalSelection {
+            action: "lose".into(),
+            piece: Some(piece.into()),
+            ..sel("lose", Some("a1"), &[("action", "lose"), ("pos", "a1")])
+        };
+        let mut turn = Turn::new(1);
+        turn.kinds = crate::kinds::tests::kinds(&["imp"], &[]);
+        assert_eq!(turn.piece_put_down(&lose("imp")), Some("imp"));
+        turn.gives = vec!["lose".into()];
+        for piece in ["imp", "tower:imp"] {
+            assert_eq!(turn.piece_put_down(&lose(piece)), None);
+        }
+        assert!(
+            turn.kinds.unknown("tower:imp"),
+            "nor is it said to have no model"
+        );
+    }
+
     /// A piece stepping from one position to another.
     fn step(from: &str, to: &str) -> LegalSelection {
         LegalSelection {
@@ -3008,7 +3051,7 @@ mod tests {
         /// agree. `None` when it would put nothing there (a click that picks a piece up, say).
         fn arriving(&self, cell: &str) -> Option<Arriving<'_>> {
             let mut made = self.made.iter().rev().filter(|s| self.puts(s));
-            if let Some(made) = made.find_map(|s| lands(s, cell, true)) {
+            if let Some(made) = made.find_map(|s| self.lands(s, cell, true)) {
                 return Some(made);
             }
             self.arriving_by(self.matching(), cell)
