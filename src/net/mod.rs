@@ -2328,10 +2328,10 @@ pub fn poll_network(
                 if watch.table.is_none() {
                     // A game held for its look reads what it missed once it is drawn.
                     if let Some(downloads) = downloads.as_mut().filter(|d| d.holds(id)) {
-                        downloads.missed(id);
+                        downloads.missed(id, &event);
                     }
                     if let Some(stock) = stock.as_mut() {
-                        stock.missed(id);
+                        stock.missed(id, &event);
                     }
                     continue;
                 }
@@ -4298,6 +4298,87 @@ pub(crate) mod tests {
         assert!(!same_moment(&at(5, 2, 9), &at(4, 2, 9)), "a move on");
         let unlogged = GameState::default();
         assert!(same_moment(&unlogged, &unlogged), "a game with no log");
+    }
+
+    /// A game held while the files of its look are read goes on from the count of selections its socket
+    /// gave meanwhile: of two moves, one of two selections, so the next is the fourth, and it is told.
+    #[test]
+    fn the_first_move_after_a_game_was_held_is_told_like_any_other() {
+        use crate::appearance::{Appearance, Appearances};
+        let (mut app, requests, replies) = council_app();
+        let look = "games = [\"held\"]\n\n[pieces.man]\nmodel = \"models/no-such-man.glb\"\n";
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<Image>()
+            .init_asset::<bevy::gltf::Gltf>()
+            .init_asset::<bevy::audio::AudioSource>()
+            .init_resource::<bevy::asset::io::embedded::EmbeddedAssetRegistry>()
+            .insert_resource(Appearances(vec![Appearance::parse(look).unwrap()]))
+            .add_plugins(crate::stock::StockPlugin);
+        let id = {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table = None;
+            watch.start_for_test()
+        };
+        let mut game = opened();
+        game.info.id = "held".into();
+        let read = game.state.clone();
+        let say = |event: Event| {
+            let event = Box::new(event);
+            replies.send(Reply::Event { watch: id, event }).unwrap();
+        };
+        replies
+            .send(Reply::Opened {
+                watch: id,
+                opened: Box::new(game),
+                laid: None,
+            })
+            .unwrap();
+        say(Event::Joined { move_seq: 3 });
+        app.update();
+        let laid = |app: &App| app.world().resource::<WatchStatus>().table.is_some();
+        assert!(!laid(&app), "its files are still read");
+        for _ in 0..500 {
+            app.update();
+            if laid(&app) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(table_of(&app).counted(), 3);
+        // A move may have been missed between the two: it was not.
+        let reloads = || {
+            let asked = requests.try_iter();
+            asked
+                .filter(|r| matches!(r, Request::Reload { .. }))
+                .count()
+        };
+        assert_eq!(reloads(), 1);
+        let state = Box::new(read);
+        replies.send(Reply::Reloaded { watch: id, state }).unwrap();
+        let Event::Move {
+            state,
+            by,
+            impulse,
+            made_for,
+            played,
+            ..
+        } = *played(3, 2, false)
+        else {
+            unreachable!()
+        };
+        say(Event::Move {
+            seq: 4,
+            state,
+            by,
+            impulse,
+            made_for,
+            played,
+        });
+        app.update();
+        let table = table_of(&app);
+        assert_eq!(table.state.move_seq, 3);
+        assert_eq!(table.tick().map(|t| t.seq), Some(4), "told, not read");
+        assert_eq!(reloads(), 0);
     }
 
     /// Where the player confirms each turn, moves are shown one at a time, each once the banners

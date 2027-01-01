@@ -32,9 +32,10 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
 
 use crate::appearance::{Appearance, Appearances};
-use crate::net::api::GameInfo;
+use crate::net::api::{Event, GameInfo};
 use crate::net::session::Opened;
 use crate::net::{self, Net, Request, WatchStatus};
+use crate::table::Step;
 use crate::{assets, chess_clock, look, props, textures};
 
 /// The longest a game is held for its files, in seconds.
@@ -68,7 +69,10 @@ pub struct Held {
     pub watch: u64,
     pub opened: Box<Opened>,
     /// Something happened in the game while it waited: it is read again once it is laid.
-    pub missed: bool,
+    missed: bool,
+    /// How many selections had been played by the last event that said so while it waited. The table goes
+    /// on from there: a count of its own would be of moves.
+    counted: Option<u64>,
 }
 
 impl Held {
@@ -77,7 +81,20 @@ impl Held {
             watch,
             opened,
             missed: false,
+            counted: None,
         }
+    }
+
+    /// Takes an event that comes while there is no table to tell.
+    pub fn missed(&mut self, event: &Event) {
+        let count = match event {
+            Event::Joined { move_seq } => Some(*move_seq),
+            Event::Move { seq, .. } => Some(*seq),
+            _ => None,
+        };
+        self.counted = self.counted.max(count);
+        // The table says itself whether a count is news to it.
+        self.missed |= !matches!(event, Event::Joined { .. });
     }
 
     /// Lays its table, if it is still the game watched.
@@ -86,8 +103,10 @@ impl Held {
             return;
         }
         net::open_table(watch, *self.opened);
+        let joined = self.counted.map(|move_seq| Event::Joined { move_seq });
+        let step = watch.table.as_mut().zip(joined).map(|(t, e)| t.apply(&e));
         net::ask_reopened(net, watch);
-        if self.missed {
+        if self.missed || step == Some(Step::Reload) {
             net.send(Request::Reload { watch: self.watch });
         }
     }
@@ -180,10 +199,10 @@ impl Stock {
         Some(&held.opened.info)
     }
 
-    /// Something happened in the held game.
-    pub fn missed(&mut self, watch: u64) {
+    /// An event of the held game.
+    pub fn missed(&mut self, watch: u64, event: &Event) {
         if let Some(held) = self.held.as_mut().filter(|h| h.watch == watch) {
-            held.missed = true;
+            held.missed(event);
         }
     }
 
@@ -448,7 +467,9 @@ albedo = "textures/no-such-jade.png"
         let (mut app, inbox) = app();
         let watch = hold(&mut app);
         assert!(!laid(&app));
-        app.world_mut().resource_mut::<Stock>().missed(watch);
+        let told = Event::Other("voice".into());
+        let mut stock = app.world_mut().resource_mut::<Stock>();
+        stock.missed(watch, &told);
         until_laid(&mut app);
         let stock = app.world().resource::<Stock>();
         assert_eq!(stock.part(), 1.0);

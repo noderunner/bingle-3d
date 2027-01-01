@@ -224,7 +224,8 @@ A game's own rules and its players' words keep their terms.
   position, so it replaces what is known; `move_seq` decides what is stale and what is a gap
   (reload). **A move event's `seq` counts selections, of which a move may be several; a
   state's `move_seq` counts moves**: the table keeps the first apart (`Table::seq`) to tell a
-  stale event or a gap, and an event's state says the moves played after it. Of several seats
+  stale event or a gap, and an event's state says the moves played after it. A game held for its
+  files has no table yet, so what is held keeps the count (`stock::Held`). Of several seats
   this client holds (a game against oneself), `yours` is the one on impulse. Its clock is the
   server's latest (`Table::arrived`), not the position shown.
 - `src/pace.rs`: moves that arrive together are shown one at a time (Bingle's ADR 0178), plain
