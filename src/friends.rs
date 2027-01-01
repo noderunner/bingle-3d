@@ -856,13 +856,16 @@ fn draw_notices(
 /// window's top they covered what stands at its middle (a battle's card, the banners, what is
 /// spread). While the menu is open, at the column's head instead, over the column it dims: the
 /// menu's widest page (*Key Bindings*) reaches the window's bottom corners in a 1280×720 window,
-/// its *Back* along its foot, and has nothing to click at its top.
+/// its *Back* along its foot, and has nothing to click at its top. And there too while the column is
+/// put away (`status_board::Collapsed`): what stands along the bottom has its corner.
 fn place_notices(
     column: Query<&ComputedNode, With<SideColumn>>,
     menu: Option<Res<EscapeMenu>>,
+    collapsed: Option<Res<crate::status_board::Collapsed>>,
     mut root: Single<&mut Node, With<Notices>>,
 ) {
-    let (top, bottom) = if menu.is_some_and(|m| m.open) {
+    let over = menu.is_some_and(|m| m.open) || collapsed.is_some_and(|c| c.away());
+    let (top, bottom) = if over {
         (px(NOTICES_TOP), Val::Auto)
     } else {
         (Val::Auto, px(NOTICES_BOTTOM))
@@ -1278,6 +1281,14 @@ mod tests {
             (px(40), Val::Auto, px(side::RIGHT), px(348)),
             "the menu open: at the column's head"
         );
+        app.world_mut().resource_mut::<EscapeMenu>().open = false;
+        app.insert_resource(crate::status_board::Collapsed::put_away());
+        app.update();
+        assert_eq!(
+            place(&mut app).0,
+            px(40),
+            "the column put away: its corner is the bar of actions'"
+        );
     }
 
     /// What stands along the window's bottom keeps left of the column, so it never reaches the
@@ -1300,7 +1311,7 @@ mod tests {
             };
             for (aside, room) in [(false, board), (true, board), (false, default())] {
                 let (_, right) =
-                    crate::action_panel::strip(aside, side::clear_of(Some(&column)), room);
+                    crate::action_panel::strip(aside, side::clear_of(Some(&column), 0.0), room);
                 assert!(
                     right > notices,
                     "the strip ends {right} from the right, the notices begin {notices} from it"

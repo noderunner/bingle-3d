@@ -29,7 +29,7 @@ use crate::net::past::{LookBack, listed};
 use crate::net::{AgainRun, Net, Paced, WatchStatus};
 use crate::side::{self, OnFace, SideColumn};
 use crate::status_board::history_page::{self, RowArt};
-use crate::status_board::{OnBoard, on_board};
+use crate::status_board::{Collapsed, OnBoard, on_board};
 use crate::table::Table;
 use crate::vr_panels::InHeadset;
 
@@ -300,11 +300,19 @@ fn keys(
     focus: Res<InputFocus>,
     menu: Option<Res<EscapeMenu>>,
     headset: Option<Res<InHeadset>>,
+    collapsed: Option<ResMut<Collapsed>>,
     mut going: Going,
     mut page: ResMut<Page>,
 ) {
     let action = if keys.just_pressed(KEY) {
         if headset.is_some_and(|h| h.0) {
+            return;
+        }
+        // Open on a panel put away, they come back with it.
+        if let Some(mut collapsed) = collapsed.filter(|c| c.away() && going.2.open) {
+            if keys_free(&keys, &focus, menu.as_deref()) {
+                collapsed.bring_back();
+            }
             return;
         }
         HistoryAction::Toggle

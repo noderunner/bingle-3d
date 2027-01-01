@@ -77,10 +77,12 @@ use crate::words_card::{Say, Saying, Words};
 pub(crate) mod card;
 pub(crate) mod card_sheet;
 pub(crate) mod chat_page;
+pub(crate) mod collapse;
 pub(crate) mod history_page;
 mod tabs;
 mod voice_options;
 
+pub use collapse::Collapsed;
 pub use tabs::{Tab, Tabs, Turner};
 
 pub struct StatusBoardPlugin;
@@ -115,6 +117,7 @@ impl Plugin for StatusBoardSystems {
                     build,
                     stretch,
                     update,
+                    collapse::settle,
                     widen_column,
                     leave_room,
                     (
@@ -136,6 +139,7 @@ impl Plugin for StatusBoardSystems {
         card::add_systems(app);
         chat_page::add_systems(app);
         history_page::add_systems(app);
+        collapse::add_systems(app);
     }
 }
 
@@ -3782,18 +3786,23 @@ fn dim(
     }
 }
 
-/// Keeps the column the board heads as wide as the board, while it shows.
+/// How wide the column is in the window: as the board that heads it, while one shows.
+fn column_width(board: &Board) -> f32 {
+    board.scale().map_or(crate::side::WIDTH, |scale| {
+        (WIDTH * scale).max(crate::side::WIDTH)
+    })
+}
+
+/// Keeps the column the board heads as wide as the board, while it shows, and slides it to the
+/// window's edge and back (`collapse.rs`).
 fn widen_column(
-    (board, face): (Res<Board>, Res<OnFace>),
+    (board, face, collapsed): (Res<Board>, Res<OnFace>, Res<Collapsed>),
     mut column: Query<&mut Node, (With<SideColumn>, Without<StatusBoard>)>,
 ) {
-    if !board.is_changed() && !face.is_changed() {
+    if !board.is_changed() && !face.is_changed() && !collapsed.is_changed() {
         return;
     }
-    let width = match &board.sheet {
-        Some(_) => (WIDTH * board.fit.scale).max(crate::side::WIDTH),
-        None => crate::side::WIDTH,
-    };
+    let width = column_width(&board);
     // In the middle of a face of its own, under the crest; or all of that, over its foot, for the panels of a
     // game that has no board.
     let (width, right, top, bottom) = match face.0 {
@@ -3804,7 +3813,12 @@ fn widen_column(
             CREST_OUT * board.fit.scale + FACE_SIDE,
             0.0,
         ),
-        None => (width, COLUMN_RIGHT, COLUMN_TOP, COLUMN_BOTTOM),
+        None => (
+            width,
+            collapse::from_right(width, board.fit.scale, collapsed.slid()),
+            COLUMN_TOP,
+            COLUMN_BOTTOM,
+        ),
     };
     let wanted = (px(width), px(right), px(top), px(bottom));
     for mut node in &mut column {
@@ -3817,10 +3831,11 @@ fn widen_column(
 /// The room the camera frames the board in (`camera::Room`): while the status board shows,
 /// between the game's panel at the left (from the window's left edge while it stands aside:
 /// `game_panel::Aside`) and the column the board heads at the right, so no part of the game's
-/// board lies under either; the whole window otherwise, with every panel hidden
-/// (`--no-panels`), and in a headset, whose panels hang in the world.
+/// board lies under either, and as far as the button at the window's right edge while the column
+/// is put away (`collapse.rs`), growing and shrinking as that slides; the whole window otherwise,
+/// with every panel hidden (`--no-panels`), and in a headset, whose panels hang in the world.
 fn leave_room(
-    (board, face): (Res<Board>, Res<OnFace>),
+    (board, face, collapsed): (Res<Board>, Res<OnFace>, Res<Collapsed>),
     no_panels: Option<Res<crate::aim::NoPanels>>,
     headset: Option<Res<crate::graphics::HeadsetRun>>,
     aside: Option<Res<crate::game_panel::Aside>>,
@@ -3840,7 +3855,10 @@ fn leave_room(
             left: card,
             right: match face.0 {
                 Some(_) => 0.0,
-                None => COLUMN_RIGHT + (WIDTH * board.fit.scale).max(crate::side::WIDTH),
+                None => {
+                    let column = COLUMN_RIGHT + column_width(&board);
+                    column.lerp(collapse::BUTTON.x * board.fit.scale, collapsed.slid())
+                }
             },
         },
         _ => crate::camera::Room::default(),
@@ -5393,6 +5411,216 @@ mod tests {
         );
         let mut icons = app.world_mut().query::<&tabs::TabIcon>();
         assert_eq!(icons.iter(app.world()).count(), 1, "the chat's icon alone");
+    }
+
+    /// The column put away or not, and where its right side is from the window's.
+    fn away(app: &mut App) -> (bool, f32) {
+        let mut columns = app
+            .world_mut()
+            .query_filtered::<&Node, With<crate::side::SideColumn>>();
+        let Val::Px(right) = columns.single(app.world()).unwrap().right else {
+            panic!("the column stands in pixels");
+        };
+        (app.world().resource::<Collapsed>().away(), right)
+    }
+
+    /// Time enough for the column to come where it goes.
+    fn settle(app: &mut App) {
+        for _ in 0..12 {
+            app.update();
+        }
+    }
+
+    /// `tabs_app`, with the camera's room, and a tenth of a second a frame.
+    fn sliding_app(text: &str) -> (App, std::sync::mpsc::Receiver<crate::net::Request>) {
+        let (mut app, requests) = tabs_app(text);
+        app.init_resource::<crate::camera::Room>().insert_resource(
+            bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(100)),
+        );
+        app.update();
+        requests.try_iter().for_each(drop);
+        (app, requests)
+    }
+
+    /// M slides the column out of the window and back, and the table has its room meanwhile. A
+    /// seat's card closes with it, the key does nothing while something is typed, and what the
+    /// player chose is kept.
+    #[test]
+    fn m_puts_the_column_away_and_brings_it_back() {
+        let (mut app, requests) = sliding_app(LOOK);
+        let room = |app: &App| app.world().resource::<crate::camera::Room>().right;
+        let wide = column_width(app.world().resource::<Board>());
+        assert_eq!(away(&mut app), (false, COLUMN_RIGHT));
+        assert_eq!(room(&app), COLUMN_RIGHT + wide);
+        app.world_mut()
+            .resource_mut::<SeatCards>()
+            .toggle("ROOM", 1);
+        app.update();
+
+        press(&mut app, KeyCode::KeyM);
+        let (gone, right) = away(&mut app);
+        assert!(gone);
+        assert!(right < COLUMN_RIGHT && right > -wide, "on its way: {right}");
+        assert!(!app.world().resource::<SeatCards>().any());
+        settle(&mut app);
+        assert!(away(&mut app).1 < -wide, "out of the window");
+        let button = room(&app);
+        assert!(
+            button > 0.0 && button < 30.0,
+            "all but the button's: {button}"
+        );
+        let kept: Vec<_> = requests.try_iter().collect();
+        assert_eq!(kept, [crate::net::Request::RememberPanelCollapsed(true)]);
+
+        // A field has the keyboard: what is typed is not the key.
+        let field = app.world_mut().spawn_empty().id();
+        let focus = |app: &mut App, on: Option<Entity>| {
+            let mut focus = app
+                .world_mut()
+                .resource_mut::<bevy::input_focus::InputFocus>();
+            match on {
+                Some(field) => focus.set(field, bevy::input_focus::FocusCause::Navigated),
+                None => focus.clear(),
+            }
+        };
+        focus(&mut app, Some(field));
+        press(&mut app, KeyCode::KeyM);
+        assert!(away(&mut app).0);
+        focus(&mut app, None);
+
+        press(&mut app, KeyCode::KeyM);
+        settle(&mut app);
+        assert_eq!(away(&mut app), (false, COLUMN_RIGHT));
+        assert_eq!(room(&app), COLUMN_RIGHT + wide);
+        let kept: Vec<_> = requests.try_iter().collect();
+        assert_eq!(kept, [crate::net::Request::RememberPanelCollapsed(false)]);
+
+        // And a seat's card opened while it is away (a controller's button) brings it back.
+        press(&mut app, KeyCode::KeyM);
+        settle(&mut app);
+        app.world_mut()
+            .resource_mut::<SeatCards>()
+            .toggle("ROOM", 1);
+        app.update();
+        assert!(!away(&mut app).0);
+        assert!(app.world().resource::<SeatCards>().any());
+    }
+
+    /// T and H bring the column back on their tab, open before or not; what was said while it
+    /// was away is unread until then.
+    #[test]
+    fn t_and_h_bring_the_column_back_on_their_tab() {
+        let (mut app, _requests) = sliding_app(LOOK);
+        for (key, tab) in [(KeyCode::KeyH, Tab::History), (KeyCode::KeyT, Tab::Chat)] {
+            press(&mut app, KeyCode::KeyM);
+            settle(&mut app);
+            assert!(away(&mut app).0);
+            press(&mut app, key);
+            assert!(!away(&mut app).0, "{tab:?}");
+            assert_eq!(chosen(&app), tab);
+        }
+        // The chat is open, and the keyboard in its field, until the column goes.
+        let focus = |app: &App| {
+            app.world()
+                .resource::<bevy::input_focus::InputFocus>()
+                .get()
+        };
+        let field = focus(&app);
+        assert!(field.is_some());
+        let mut buttons = app
+            .world_mut()
+            .query_filtered::<Entity, With<collapse::CollapseButton>>();
+        let button = buttons.single(app.world()).unwrap();
+        app.world_mut()
+            .trigger(bevy::ui_widgets::Activate { entity: button });
+        settle(&mut app);
+        assert!(away(&mut app).0, "a click puts it away as the key does");
+        assert_eq!(focus(&app), None);
+        assert_eq!(chosen(&app), Tab::Chat);
+        let mut chat = app.world_mut().resource_mut::<crate::chat::GameChat>();
+        chat.read(Ok(vec![said(1, 2, "Bo")]));
+        chat.arrived(said(2, 2, "Bo"));
+        app.update();
+        assert_eq!(app.world().resource::<Tabs>().unread, 1);
+
+        press(&mut app, KeyCode::KeyT);
+        assert!(!away(&mut app).0);
+        assert_eq!(chosen(&app), Tab::Chat, "it stays open");
+        assert_eq!(focus(&app), field);
+        assert_eq!(app.world().resource::<Tabs>().unread, 0);
+    }
+
+    /// The button is on the middle of the board's left frame, and at the window's edge, as high,
+    /// while the column is away. A game with no status board has none, and keeps its column.
+    #[test]
+    fn the_button_stays_at_the_edge_while_the_column_is_away() {
+        let (mut app, _requests) = sliding_app(LOOK);
+        let scale = app.world().resource::<Board>().scale().unwrap();
+        // No layout here: the board stands 40 from the top, 600 tall, on a screen of scale 2.
+        let mut boards = app
+            .world_mut()
+            .query_filtered::<(&mut ComputedNode, &mut bevy::ui::UiGlobalTransform), With<StatusBoard>>();
+        let (mut laid, mut at) = boards.single_mut(app.world_mut()).unwrap();
+        laid.size = Vec2::new(800.0, 1200.0);
+        laid.inverse_scale_factor = 0.5;
+        *at = bevy::math::Affine2::from_translation(Vec2::new(1000.0, 680.0)).into();
+        app.update();
+        let button = |app: &mut App| {
+            let mut buttons = app
+                .world_mut()
+                .query_filtered::<&Node, With<collapse::CollapseButton>>();
+            let node = buttons.single(app.world()).unwrap();
+            let (Val::Px(right), Val::Px(top), Val::Px(wide), Val::Px(tall)) =
+                (node.right, node.top, node.width, node.height)
+            else {
+                return (node.display, 0.0, 0.0);
+            };
+            (node.display, right + wide / 2.0, top + tall / 2.0)
+        };
+        let frame = COLUMN_RIGHT + WIDTH * scale;
+        assert_eq!(button(&mut app), (Display::Flex, frame, 340.0));
+        press(&mut app, KeyCode::KeyM);
+        settle(&mut app);
+        let (display, middle, height) = button(&mut app);
+        assert_eq!((display, height), (Display::Flex, 340.0));
+        assert!(middle > 0.0 && middle < 20.0, "at the edge: {middle}");
+
+        *app.world_mut().resource_mut::<Appearances>() = looks("games = [\"g\"]");
+        settle(&mut app);
+        assert_eq!(button(&mut app).0, Display::None);
+        assert_eq!(away(&mut app), (false, COLUMN_RIGHT));
+        press(&mut app, KeyCode::KeyM);
+        *app.world_mut().resource_mut::<Appearances>() = looks(LOOK);
+        app.update();
+        let wide = column_width(app.world().resource::<Board>());
+        let (gone, right) = away(&mut app);
+        assert!(gone && right < -wide, "as the player left it, at once");
+    }
+
+    /// What the player chose at another start stands from the first, but not over a chat asked
+    /// for (`--chat`).
+    #[test]
+    fn a_column_put_away_at_another_start_is_away_at_this() {
+        let started = |chat: bool| {
+            let mut app = App::new();
+            app.insert_resource(collapse::Kept(Some(true)))
+                .insert_resource(Board {
+                    sheet: Some(Sheet::default()),
+                    ..default()
+                })
+                .init_resource::<crate::chat::GameChat>()
+                .init_resource::<Time>()
+                .init_resource::<OnFace>()
+                .init_resource::<Saying>();
+            app.world_mut().resource_mut::<crate::chat::GameChat>().open = chat;
+            collapse::add_systems(&mut app);
+            app.add_systems(Update, collapse::settle);
+            app.update();
+            let collapsed = app.world().resource::<Collapsed>();
+            (collapsed.away(), collapsed.slid())
+        };
+        assert_eq!(started(false), (true, 1.0));
+        assert_eq!(started(true), (false, 0.0));
     }
 
     #[test]

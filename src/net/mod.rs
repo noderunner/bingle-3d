@@ -180,6 +180,9 @@ impl Plugin for NetPlugin {
             .insert_resource(crate::chess_clock::Kept(store.config.chess_clock))
             .insert_resource(crate::banners::Kept(store.config.banners))
             .insert_resource(crate::follow::Kept(store.config.camera_follows))
+            .insert_resource(crate::status_board::collapse::Kept(
+                store.config.panel_collapsed,
+            ))
             .insert_resource(crate::awakening::Kept(store.config.atmospheric_awakening))
             .insert_resource(crate::other_layout::Kept(
                 store.config.other_layouts.clone(),
@@ -415,6 +418,8 @@ pub enum Request {
     RememberBanners(bool),
     /// Whether the camera follows what the other seats play (`follow.rs`).
     RememberCameraFollows(bool),
+    /// Whether the column on the right is put away (`status_board/collapse.rs`).
+    RememberPanelCollapsed(bool),
     /// Whether a stage is set for a piece that awakens (`awakening.rs`).
     RememberAtmosphericAwakening(bool),
     /// The other layouts of a board's areas asked for, by name (`other_layout.rs`).
@@ -1377,6 +1382,10 @@ fn handle(
         }
         Request::RememberCameraFollows(on) => {
             session.remember_camera_follows(on);
+            None
+        }
+        Request::RememberPanelCollapsed(on) => {
+            session.remember_panel_collapsed(on);
             None
         }
         Request::RememberAtmosphericAwakening(on) => {

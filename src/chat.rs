@@ -34,7 +34,7 @@ use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
 use crate::side::{self, OnFace, SideColumn};
 use crate::sign_in::text_field;
 use crate::status_board::chat_page::{self, BoardField, LineArt};
-use crate::status_board::{OnBoard, on_board};
+use crate::status_board::{Collapsed, OnBoard, on_board};
 use crate::table::Table;
 use crate::vr_panels::InHeadset;
 
@@ -227,6 +227,8 @@ pub struct GameChat {
     log: Log,
     /// The panel shows.
     pub open: bool,
+    /// What it is on is put away (`status_board/collapse.rs`): open or not, nobody reads it.
+    out_of_sight: bool,
     open_at_start: bool,
     /// The message being written.
     writing: String,
@@ -289,9 +291,20 @@ impl GameChat {
         }
     }
 
-    /// With the panel open, what is in it is read.
+    /// Whether what the panel is on is put away.
+    pub fn is_out_of_sight(&self) -> bool {
+        self.out_of_sight
+    }
+
+    /// Puts what the panel is on away, or brings it back, and what was said meanwhile is read.
+    pub fn put_out_of_sight(&mut self, away: bool) {
+        self.out_of_sight = away;
+        self.look();
+    }
+
+    /// With the panel open, and there to be seen, what is in it is read.
     fn look(&mut self) {
-        if self.open {
+        if self.open && !self.out_of_sight {
             self.log.seen();
         }
     }
@@ -482,12 +495,15 @@ pub fn keys_free(
     !keys.any_pressed(other) && focus.get().is_none() && escape_menu::closed(menu)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn toggle_on_key(
     keys: Res<ButtonInput<KeyCode>>,
-    focus: Res<InputFocus>,
+    mut focus: ResMut<InputFocus>,
     menu: Option<Res<EscapeMenu>>,
     headset: Option<Res<InHeadset>>,
     net: Res<Net>,
+    field: Query<Entity, With<WriteField>>,
+    collapsed: Option<ResMut<Collapsed>>,
     mut chat: ResMut<GameChat>,
 ) {
     if !keys.just_pressed(KEY)
@@ -495,6 +511,14 @@ fn toggle_on_key(
         || headset.is_some_and(|h| h.0)
         || chat.place.is_none()
     {
+        return;
+    }
+    // Open on a panel put away, it comes back with it, and the keyboard goes to its field.
+    if let Some(mut collapsed) = collapsed.filter(|c| c.away() && chat.open) {
+        collapsed.bring_back();
+        if let Ok(field) = field.single() {
+            focus.set(field, FocusCause::Navigated);
+        }
         return;
     }
     let open = !chat.open;

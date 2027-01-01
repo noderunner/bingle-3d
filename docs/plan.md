@@ -3704,6 +3704,11 @@ Nothing here knows a game, and no look changes.
 - **A row of small buttons under the status board** (`src/quick_row.rs`): the map's layers, each
   shown or hidden by a button of its own that comes out beside it; the camera's following of the
   others' moves; the confirming of their turns. They are *Game Options*' own settings, a click away.
+- **The whole panel on the right can be put away** (2027-01-01, #439; `src/status_board/collapse.rs`), by a
+  button on its left frame or M, for every game with a status board. The table and what stands along the
+  bottom have its room at once. **What it shows brings it back when it is opened** (the chat, the moves, a
+  seat's card), rather than standing somewhere else meanwhile: there is one place for each of them. The
+  friends' notices go to where its head was, since the bar of actions has their corner.
 - **Which seat plays first** is chosen as the way round is (`[wheels.picks]`, look format 61): the
   window darkened, and the piece of each such seat's emblem to click, lit in its paint.
 - **A board between panels is framed closer** (`camera::OrbitCamera::framing`): as wide as the room

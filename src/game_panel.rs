@@ -169,6 +169,11 @@ impl SeatCards {
             .map(|(_, s)| *s)
     }
 
+    /// Whether a seat's card or a page of the book is open.
+    pub(crate) fn any(&self) -> bool {
+        self.open.is_some()
+    }
+
     /// Closes whichever is open.
     pub(crate) fn close(&mut self) {
         self.open = None;

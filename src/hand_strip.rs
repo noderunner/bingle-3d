@@ -209,6 +209,7 @@ fn rebuild(
 fn lay_out(
     windows: Query<&Window, With<PrimaryWindow>>,
     column: Query<&ComputedNode, With<crate::side::SideColumn>>,
+    collapsed: Option<Res<crate::status_board::Collapsed>>,
     mut strips: Query<&mut Node, (With<Strip>, Without<Slot>)>,
     mut slots: Query<(&Slot, &mut Node), Without<Strip>>,
 ) {
@@ -216,7 +217,8 @@ fn lay_out(
         return;
     };
     let count = slots.iter().count();
-    let right = crate::side::clear_of(column.single().ok());
+    let slid = collapsed.map_or(0.0, |c| c.slid());
+    let right = crate::side::clear_of(column.single().ok(), slid);
     let at = place(window.width(), right, count);
     for mut node in &mut strips {
         let wanted = (px(at.left), px(at.right), px(at.bottom));
@@ -294,7 +296,7 @@ mod tests {
 
     #[test]
     fn a_long_hand_overlaps_as_far_as_it_must_between_the_panel_and_the_column() {
-        let column = crate::side::clear_of(None);
+        let column = crate::side::clear_of(None, 0.0);
         let short = place(1280.0, column, 5);
         let left = game_panel::MARGIN + game_panel::WIDTH;
         assert!(short.left > left, "clear of the game's panel");

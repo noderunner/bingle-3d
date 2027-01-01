@@ -160,6 +160,11 @@ pub const GROUPS: &[Group] = &[
             keys("T", "The game's chat, open or closed", &[KeyCode::KeyT]),
             keys("H", "The game's moves, open or closed", &[KeyCode::KeyH]),
             keys(
+                "M",
+                "The panel on the right, hidden or shown",
+                &[KeyCode::KeyM],
+            ),
+            keys(
                 "Page Up, Page Down, End",
                 "In the moves: an earlier move, a later one, the game now",
                 &[KeyCode::PageUp, KeyCode::PageDown, KeyCode::End],

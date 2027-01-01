@@ -1490,7 +1490,10 @@ pub fn floor(height: f32, look: Option<&BarLook>, seated: bool) -> f32 {
 /// ([`strip`]); tells the bar the room it has across there and the window's height, and says
 /// what the panel covers while the game's panel stands aside ([`floor`]).
 fn place(
-    column: Query<&ComputedNode, With<crate::side::SideColumn>>,
+    (column, collapsed): (
+        Query<&ComputedNode, With<crate::side::SideColumn>>,
+        Option<Res<crate::status_board::Collapsed>>,
+    ),
     mut roots: Query<&mut Node, Roots>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     (aside, camera_room): (Option<Res<game_panel::Aside>>, Option<Res<camera::Room>>),
@@ -1499,9 +1502,10 @@ fn place(
     mut room: ResMut<bar::Room>,
 ) {
     let aside = aside.is_some_and(|a| a.0);
+    let collapsed = collapsed.as_deref().copied().unwrap_or_default();
     let (left, right) = strip(
         aside,
-        crate::side::clear_of(column.single().ok()),
+        crate::side::clear_of(column.single().ok(), collapsed.slid()),
         camera_room.as_deref().copied().unwrap_or_default(),
     );
     for mut node in &mut roots {
@@ -1516,10 +1520,14 @@ fn place(
     let Ok(window) = windows.single() else {
         return;
     };
-    room.set_if_neq(bar::Room {
-        width: (window.width() - left - right).max(0.0),
-        height: window.height(),
-    });
+    // The strip goes along with a column on its way to the edge or back; the bar is made again for
+    // its room only once that is there.
+    if !collapsed.slides() {
+        room.set_if_neq(bar::Room {
+            width: (window.width() - left - right).max(0.0),
+            height: window.height(),
+        });
+    }
     let below = match (&watching.table, appearances.as_deref()) {
         (Some(table), Some(appearances)) if aside => {
             let look = appearances
