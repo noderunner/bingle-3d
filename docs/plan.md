@@ -3198,6 +3198,11 @@ game whose look has none.
   Sized for a window 1080 pixels tall and scaled with its height (0.85 to 1.5); where the seats
   do not fit (five at 720 pixels), its plaques are compact (`Lines`, `COMPACT`: shorter lines,
   a smaller medallion), then smaller, down to 0.7.
+  **400 pixels wide since 2027-01-01** (356 before): a seat with six figures ran out of its plaque.
+  The line is spaced by the digits its figures have, in place of two for each, which kept the
+  widening to what six need with one digit each but one; past that the whole line is smaller, figures
+  too. 460 pixels would have held six of two digits at full size, and was turned down for the room it
+  takes from the table.
 - **The table is framed between the panels**: while the board shows, the camera stands back
   until the game's board's near corners lie between the game's panel and the column
   (`camera::Room`, `OrbitCamera::framing`), so nothing at the board's edges (a seat's emblem,
