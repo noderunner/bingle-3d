@@ -1705,7 +1705,8 @@ pub struct ActionPanelLook {
     /// each names one of the seat's own by its kind and where it stands, which glows, and the
     /// panel has no tile for it while one stands there to be clicked (`picks::named_on_board`).
     /// (format 70) One that must then go somewhere (a unit that flees) too: a click on it
-    /// chooses it, and lights where it may go.
+    /// chooses it, and lights where it may go. One whose selection has where it stands clicked as
+    /// well is chosen whole by the one click on it.
     #[serde(default)]
     pub named: Vec<String>,
     /// A picture for any choice the panel shows as a tile of its own, by the choice's value

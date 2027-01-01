@@ -3786,7 +3786,9 @@ asked for by tiles and a confirmation. Look format 70.
 - **A piece named by a choice may then have to go somewhere** (`[action_panel] named`,
   `picks::sent`): the pieces that may be named glow on the board in place of tiles, another seat's
   among them, and once one is clicked the positions it may go to do. One kind only is chosen
-  already, and glows with where it may go.
+  already, and glows with where it may go. One whose selection has where it stands clicked as well
+  is chosen whole by the one click on it (2026-12-31): it was asked where to, and the only answer
+  was where it stood.
 - **Not done**: the piece chosen drawn on its way before the move is sent.
 
 ### The status board says more, and a battle is told on a banner (2026-12-22)
