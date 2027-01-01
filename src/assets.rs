@@ -210,6 +210,7 @@ files![
     "textures/garden/tatami_arm.jpg",
     "textures/garden/tatami_normal.jpg",
     "textures/garden/water_ripples.png",
+    "textures/icons/collapse_albedo.png",
     "textures/icons/confirm_albedo.png",
     "textures/icons/follow_albedo.png",
     "textures/icons/layers_albedo.png",

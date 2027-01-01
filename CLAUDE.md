@@ -701,6 +701,13 @@ A game's own rules and its players' words keep their terms.
   it. While a status board shows, the chat and the moves are its tabs instead, one at a time
   (`one_at_a_time`). What stands along the window's bottom (the panel of actions, the hand) keeps
   clear of it (`side::clear_of`), and the corner under it is the friends' notices' (`friends.rs`).
+- `src/status_board/collapse.rs`: that whole column put away to the window's edge and brought back, while a
+  status board heads it in the window: by a button on the middle of the board's left frame, which stays at the
+  edge, and by M. `Collapsed` says whether it is away and how far it is slid, for whatever gives way to the
+  column: the camera's room (`leave_room`), `side::clear_of`, the notices, which stand at the column's head
+  meanwhile. Anything the column shows that is opened while it is away brings it back (T, H, a seat's card);
+  a seat's card closes as it goes, and what is said in the chat meanwhile stays unread
+  (`GameChat::put_out_of_sight`). Kept in `config.toml` (`panel_collapsed`).
 - `src/global_chat.rs`: the main screen's *Global Chat* tab, `Area` in the browser panel (apart
   from `ListArea`, which is rebuilt as the lists change, so that typing is not lost). The network
   thread's `GlobalLink` keeps `/ws-chat` open only while `Request::GlobalChatSocket(true)` stands

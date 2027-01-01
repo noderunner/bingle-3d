@@ -214,7 +214,9 @@ seat opens its card: where the game has a book of reference ([docs/codex.md](doc
 there is to know of that seat's faction, its pieces, books and tasks as they stand now. A
 click on any of them opens its page beside the card, with its rules, what it goes together with
 and, folded under them, what the rulebook has settled about it. Esc closes the page, then the
-card. `--card 2` opens the second seat's at the start, `--card 2,rulings` at a page of it.
+card. `--card 2` opens the second seat's at the start, `--card 2,rulings` at a page of it. The
+button on the left side of that panel, or M, hides the whole of it at the window's edge and shows it
+again, as T, H and a seat's card do. It stays as you leave it (`panel_collapsed` in `config.toml`).
 
 *Global Chat* is the one chat everybody on the server shares, as on the web page's home: what was
 said before, what is said now, and a line to write (Enter sends). The tab counts the lines said

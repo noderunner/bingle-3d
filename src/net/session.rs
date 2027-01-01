@@ -381,6 +381,12 @@ impl Session {
         }
     }
 
+    pub fn remember_panel_collapsed(&mut self, on: bool) {
+        if let Err(e) = self.store.remember_panel_collapsed(on) {
+            bevy::log::warn!("could not save the config: {e}");
+        }
+    }
+
     pub fn remember_atmospheric_awakening(&mut self, on: bool) {
         if let Err(e) = self.store.remember_atmospheric_awakening(on) {
             bevy::log::warn!("could not save the config: {e}");

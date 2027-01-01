@@ -88,6 +88,10 @@ pub struct Config {
     /// none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera_follows: Option<bool>,
+    /// Whether the column on the right is put away to the window's edge
+    /// (`status_board/collapse.rs`); false when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel_collapsed: Option<bool>,
     /// Whether a stage is set for a piece that awakens (`awakening.rs`): the lights, the camera and the
     /// map; true when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -379,6 +383,15 @@ impl Store {
             return Ok(());
         }
         self.config.camera_follows = Some(on);
+        self.save_config()
+    }
+
+    /// Remembers whether the column on the right is put away.
+    pub fn remember_panel_collapsed(&mut self, on: bool) -> io::Result<()> {
+        if self.config.panel_collapsed == Some(on) {
+            return Ok(());
+        }
+        self.config.panel_collapsed = Some(on);
         self.save_config()
     }
 
@@ -889,6 +902,20 @@ mod tests {
         );
         let again = Store::load(Some(tmp.0.clone())).config;
         assert_eq!((again.music, again.music_volume), (Some(false), Some(35)));
+    }
+
+    #[test]
+    fn whether_the_panel_is_put_away_is_kept() {
+        let tmp = TempDir::new("panel-collapsed");
+        let mut store = Store::load(Some(tmp.0.clone()));
+        assert_eq!(store.config.panel_collapsed, None);
+        store.remember_panel_collapsed(true).unwrap();
+        let text = fs::read_to_string(tmp.0.join("config.toml")).unwrap();
+        assert!(text.contains("panel_collapsed = true"), "{text}");
+        assert_eq!(
+            Store::load(Some(tmp.0.clone())).config.panel_collapsed,
+            Some(true)
+        );
     }
 
     #[test]

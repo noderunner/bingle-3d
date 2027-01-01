@@ -75,9 +75,10 @@ pub const BOTTOM: f32 = 130.0;
 
 /// How far from the window's right edge what stands along the bottom (the hand, the panel of
 /// actions) keeps, to stay clear of the column (`column`: its laid out size, if it has one yet)
-/// with a gap, whatever the column shows.
-pub fn clear_of(column: Option<&ComputedNode>) -> f32 {
-    RIGHT + width(column) + 8.0
+/// with a gap, whatever the column shows; and how far while it is `slid` to that edge
+/// (`status_board::Collapsed`: 0 in its place, 1 out of the window).
+pub fn clear_of(column: Option<&ComputedNode>, slid: f32) -> f32 {
+    RIGHT + (width(column) + 8.0) * (1.0 - slid)
 }
 
 /// How wide the column is laid out (`column`: its laid out size, if it has one yet), in logical
@@ -158,12 +159,13 @@ mod tests {
 
     #[test]
     fn what_stands_along_the_bottom_keeps_clear_of_the_column() {
-        assert_eq!(clear_of(None), RIGHT + WIDTH + 8.0);
+        assert_eq!(clear_of(None, 0.0), RIGHT + WIDTH + 8.0);
         let wide = ComputedNode {
             size: Vec2::new(680.0, 900.0),
             inverse_scale_factor: 0.5,
             ..default()
         };
-        assert_eq!(clear_of(Some(&wide)), RIGHT + 340.0 + 8.0);
+        assert_eq!(clear_of(Some(&wide), 0.0), RIGHT + 340.0 + 8.0);
+        assert_eq!(clear_of(Some(&wide), 1.0), RIGHT, "it is put away");
     }
 }

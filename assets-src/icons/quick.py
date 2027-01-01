@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draws the icons of the quick row (src/quick_row.rs): the map's layers, the camera following,
-a move confirmed. White on nothing, for the client to tint. On the host, with Pillow:
+a move confirmed; and of the button that puts the panel away (src/status_board/collapse.rs). White on nothing, for the client to tint. On the host, with Pillow:
 
     python3 assets-src/icons/quick.py
 """
@@ -82,7 +82,15 @@ def confirm():
     save(image, "confirm")
 
 
+def collapse():
+    """A chevron, the way the panel goes."""
+    image, draw = sheet()
+    line(draw, [(8, 3.4), (16.6, 12), (8, 20.6)], 3)
+    save(image, "collapse")
+
+
 if __name__ == "__main__":
     layers()
     follow()
     confirm()
+    collapse()
