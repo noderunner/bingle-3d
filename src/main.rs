@@ -68,6 +68,7 @@ mod fences;
 mod first;
 mod fonts;
 mod frame_pace;
+mod frame_times;
 mod free_camera;
 mod friends;
 mod front;
@@ -755,14 +756,8 @@ fn main() -> AppExit {
             scripted: opts.last_frame().is_some(),
         });
     }
-    // What a frame costs, for finding what is slow: the frame's time, and each pass of its
-    // drawing as the processor and the graphics card took it.
     if opts.frame_times {
-        app.add_plugins((
-            bevy::diagnostic::EntityCountDiagnosticsPlugin::default(),
-            bevy::render::diagnostic::RenderDiagnosticsPlugin,
-            bevy::diagnostic::LogDiagnosticsPlugin::default(),
-        ));
+        app.add_plugins(frame_times::FrameTimesPlugin);
     }
     if let Some(limit) = run_limit::RunLimit::from_options(&opts) {
         app.add_plugins(run_limit::RunLimitPlugin(limit));
