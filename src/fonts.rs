@@ -40,13 +40,14 @@ pub struct UiFonts {
 }
 
 impl UiFonts {
-    /// Fonts that are never loaded, for a test's app that builds text without drawing it.
+    /// Fonts that are never loaded, for a test's app that builds text without drawing it. None is Bevy's own.
     #[cfg(test)]
     pub fn for_test() -> Self {
+        use bevy::asset::uuid_handle;
         UiFonts {
-            regular: Handle::default(),
-            semibold: Handle::default(),
-            serif: Handle::default(),
+            regular: uuid_handle!("5d0f5d0a-3c5e-4f0e-9a54-0d1f4b6c1a01"),
+            semibold: uuid_handle!("5d0f5d0a-3c5e-4f0e-9a54-0d1f4b6c1a02"),
+            serif: uuid_handle!("5d0f5d0a-3c5e-4f0e-9a54-0d1f4b6c1a03"),
             times: 1.0,
         }
     }
