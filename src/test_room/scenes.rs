@@ -26,6 +26,10 @@ pub enum Scene {
     Surfaces,
     /// Springs up out of the ground.
     Springs,
+    /// Goes under by this action, and by this one the others of its color with it.
+    Sinks(String, Option<String>),
+    /// Comes up by this action, and maybe the others of its color with it.
+    Surges(String, bool),
     /// Set down as a piece put on the board is, and taken off it.
     Arrives,
     Leaves,
@@ -53,6 +57,8 @@ pub enum Beat {
     Lay(Box<Position>),
     /// The table is told that this was done, and led to this position.
     Tell(Box<Position>, Box<Played>),
+    /// The table is told of one move of these selections, each with the position it led to.
+    Go(Vec<(Position, Played)>),
     /// The piece itself moves.
     Clip(Actor, String),
     /// A fight's moves are told, as the server sent them.
@@ -62,16 +68,17 @@ pub enum Beat {
 /// The moments of a look's `clips` that are no scene of their own: it stands, and what another
 /// scene here plays.
 const PLAYED_BY_SCENES: &[&str] = &[
-    "stands", "arrives", "taken", "rises", "dives", "breaches", "surfaces", "springs",
+    "stands", "arrives", "taken", "rises", "dives", "breaches", "surfaces", "springs", "sinks",
+    "surges",
 ];
 
-/// What a piece of kind `piece` at a position with these `badges` can be seen doing, with what each is
-/// called; `named` is what a badge is called.
+/// What a piece of kind `piece` at a position with these `badges` and pieces (`here`, it among them) can be
+/// seen doing, with what each is called; `named` is what a badge is called.
 pub fn of(
     look: Option<&Appearance>,
     piece: &str,
     badges: &[String],
-    others: bool,
+    here: &[PieceOnBoard],
     named: impl Fn(&str) -> String,
 ) -> Vec<(String, Scene)> {
     let mut out = vec![
@@ -91,12 +98,31 @@ pub fn of(
                 let label = format!("Breaks up: {} destroyed", named(badge));
                 out.push((label, Scene::Destroys(badge.clone())));
             }
-            if others {
+            if here.len() > 1 {
                 out.push(("Breaks up: a piece swallowed".into(), Scene::Swallows));
             }
         }
         if kind.spring.is_some() {
             out.push(("Springs up".into(), Scene::Springs));
+        }
+        if let Some(depths) = &kind.depths {
+            let own = here.iter().filter(|p| p.piece == piece);
+            let of_its = |p: &PieceOnBoard| own.clone().any(|own| own.color == p.color);
+            let others = here.iter().filter(|p| of_its(p)).count() > 1;
+            if let Some(by) = depths.sinks.first() {
+                out.push(("Goes under".into(), Scene::Sinks(by.clone(), None)));
+                if let Some(with) = depths.with.first().filter(|_| others) {
+                    let all = Scene::Sinks(by.clone(), Some(with.clone()));
+                    out.push(("Goes under with the others".into(), all));
+                }
+            }
+            if let Some(by) = depths.surges.first() {
+                out.push(("Comes up".into(), Scene::Surges(by.clone(), false)));
+                if others {
+                    let all = Scene::Surges(by.clone(), true);
+                    out.push(("Comes up with the others".into(), all));
+                }
+            }
         }
         for moment in kind.clips.keys() {
             if !PLAYED_BY_SCENES.contains(&moment.as_str()) {
@@ -141,6 +167,25 @@ pub fn without(position: &Position, actor: &Actor) -> Position {
         }
     }
     out
+}
+
+/// Each other piece of its color where it stands, taken away one after another, with what that leaves.
+fn its_others(
+    position: &Position,
+    actor: &Actor,
+) -> impl Iterator<Item = (Position, PieceOnBoard)> {
+    let there = position.cells.get(&actor.at).into_iter().flatten();
+    let others = there.filter(|p| p.color == actor.piece.color).cloned();
+    let (others, at) = (others.collect::<Vec<_>>(), actor.at.clone());
+    let mut left = position.clone();
+    others.into_iter().map(move |piece| {
+        let other = Actor {
+            piece,
+            at: at.clone(),
+        };
+        left = without(&left, &other);
+        (left.clone(), other.piece)
+    })
 }
 
 /// The position with this at `key` of its view.
@@ -200,6 +245,30 @@ pub fn play(position: &Position, actor: &Actor, scene: &Scene) -> Vec<Beat> {
             tell(position.clone(), placed(action)),
         ],
         Scene::Leaves => vec![tell(away, Played::default()), real()],
+        Scene::Sinks(by, with) => {
+            let mut going = vec![(away.clone(), placed(by))];
+            if let Some(with) = with {
+                going.extend(its_others(&away, actor).map(|(left, other)| {
+                    let brings = Played {
+                        action: with.clone(),
+                        piece: other.piece,
+                        color: other.color,
+                        from: actor.at.clone(),
+                        ..Default::default()
+                    };
+                    (left, brings)
+                }));
+            }
+            vec![Beat::Go(going), real()]
+        }
+        Scene::Surges(by, others) => {
+            let gone = its_others(&away, actor).last().filter(|_| *others);
+            let before = gone.map_or(away, |(left, _)| left);
+            vec![
+                Beat::Lay(Box::new(before)),
+                tell(position.clone(), placed(by)),
+            ]
+        }
         Scene::Surfaces | Scene::Springs => {
             let now = comes(&here(position), json!({}));
             stages(bare, now, position.clone())
@@ -325,20 +394,29 @@ mod tests {
         let look: Appearance = toml::from_str(
             "games = [\"g\"]\n[dazed]\n[rite]\n[scourge]\n[badges.bridge]\npiece = \"span\"\n\
              [pieces.worm]\nmodel = \"pawn\"\nrises = [\"call-up\"]\n\
-             clips = { stands = \"idle\", gnash = \"bite\" }\n[pieces.worm.breach]\n\
+             clips = { stands = \"idle\", gnash = \"bite\", sinks = \"idle\" }\n[pieces.worm.breach]\n\
+             [pieces.worm.depths]\nsinks = [\"dive\"]\nwith = [\"bring\"]\nsurges = [\"rise\"]\n\
              [pieces.span]\nmodel = \"pawn\"\n",
         )
         .unwrap();
-        let labels = |look: Option<&Appearance>, others: bool| -> Vec<String> {
+        let labels = |look: Option<&Appearance>, others: &[(&str, &str)]| -> Vec<String> {
             let badges = ["bridge".to_string(), "fog".to_string()];
-            of(look, "worm", &badges, others, |b| format!("a {b}"))
+            let here = [&[("worm", "grey")], others].concat();
+            let here: Vec<PieceOnBoard> = (here.into_iter())
+                .map(|(piece, color)| PieceOnBoard {
+                    piece: piece.into(),
+                    color: color.into(),
+                })
+                .collect();
+            of(look, "worm", &badges, &here, |b| format!("a {b}"))
                 .into_iter()
                 .map(|(label, _)| label)
                 .collect()
         };
-        assert_eq!(labels(None, true), ["Is set down", "Is taken off"]);
+        let red = &[("rider", "red")];
+        assert_eq!(labels(None, red), ["Is set down", "Is taken off"]);
         assert_eq!(
-            labels(Some(&look), true),
+            labels(Some(&look), red),
             [
                 "Is set down",
                 "Is taken off",
@@ -346,13 +424,19 @@ mod tests {
                 "Breaks up",
                 "Breaks up: a bridge destroyed",
                 "Breaks up: a piece swallowed",
+                "Goes under",
+                "Comes up",
                 "Gnash",
                 "Dazed",
                 "Its seat's rite",
                 "Its area scourged",
             ]
         );
-        assert!(!labels(Some(&look), false).contains(&"Breaks up: a piece swallowed".to_string()));
+        assert!(!labels(Some(&look), &[]).contains(&"Breaks up: a piece swallowed".to_string()));
+        let own = labels(Some(&look), &[("rider", "grey")]);
+        for label in ["Goes under with the others", "Comes up with the others"] {
+            assert!(own.contains(&label.to_string()), "{label}");
+        }
     }
 
     /// Whatever a scene shows on the way, the table is left with the position as it was.
@@ -365,6 +449,8 @@ mod tests {
             Scene::Swallows,
             Scene::Surfaces,
             Scene::Springs,
+            Scene::Sinks("dive".into(), Some("bring".into())),
+            Scene::Surges("rise".into(), true),
             Scene::Arrives,
             Scene::Leaves,
             Scene::Dazed,
@@ -379,6 +465,37 @@ mod tests {
         }
         let clip = play(&p, &worm(), &Scene::Clip("gnash".into()));
         assert_eq!(clip, [Beat::Clip(worm(), "gnash".into())]);
+    }
+
+    /// All in one move, the piece first: as a game takes them off the board.
+    #[test]
+    fn those_of_its_color_go_under_with_it_one_after_another_and_no_other_does() {
+        let mut p = position();
+        let grey = |piece: &str| PieceOnBoard {
+            piece: piece.into(),
+            color: "grey".into(),
+        };
+        let mill = p.cells.get_mut("mill").unwrap();
+        mill.extend([grey("eel"), grey("eel")]);
+        let beats = play(
+            &p,
+            &worm(),
+            &Scene::Sinks("dive".into(), Some("bring".into())),
+        );
+        let Beat::Go(going) = &beats[0] else {
+            panic!("{beats:?}");
+        };
+        let said: Vec<_> = (going.iter())
+            .map(|(p, played)| (played.action.as_str(), p.cells["mill"].len()))
+            .collect();
+        assert_eq!(said, [("dive", 3), ("bring", 2), ("bring", 1)]);
+        assert_eq!(going[2].0.cells["mill"][0].piece, "rider");
+        // And come up together.
+        let beats = play(&p, &worm(), &Scene::Surges("rise".into(), true));
+        let Beat::Lay(before) = &beats[0] else {
+            panic!("{beats:?}");
+        };
+        assert_eq!(before.cells["mill"].len(), 1);
     }
 
     /// The board tells what is destroyed by what is gone in the stage after the piece comes.

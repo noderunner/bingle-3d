@@ -1,5 +1,5 @@
 //! What the table is showing of the move shown last that nothing is laid over: a battle as it is
-//! fought (`battle.rs`), and a piece rising out of its scene (`sea.rs`). While it lasts,
+//! fought (`battle.rs`), and a piece rising out of its scene or going under in one (`sea.rs`). While it lasts,
 //! whoever would ask the player something or tell them something waits ([`Moment`]): the
 //! banners (`banners.rs`), what a turn's choices are spread as (`slates.rs`, `wheels.rs`,
 //! `action_tray.rs`), and the action panel with its plaque (`action_panel.rs`). They come once

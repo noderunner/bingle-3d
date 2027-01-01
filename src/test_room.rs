@@ -763,6 +763,26 @@ fn run(
             table.last_move = None;
             watch.set_changed();
         }
+        Beat::Go(selections) => {
+            let first = table.counted() + 1;
+            table.seq = Some(first - 1);
+            for (n, (position, played)) in (first..).zip(selections) {
+                table.apply(&Event::Move {
+                    seq: n,
+                    state: GameState {
+                        move_seq: n,
+                        ply: n,
+                        ..at_rest(position)
+                    },
+                    by: None,
+                    impulse: first,
+                    made_for: false,
+                    played,
+                });
+            }
+            table.last_move = None;
+            watch.set_changed();
+        }
         Beat::Clip(actor, moment) => {
             let its = |(_, p): &(Entity, &PieceAt)| p.cell == actor.at && p.piece == actor.piece;
             if let Some((entity, _)) = pieces.iter().find(its) {
@@ -1149,8 +1169,7 @@ fn offered(room: &TestRoom, appearances: &Appearances) -> Vec<(String, Scene)> {
             .map_or_else(|| badge.to_string(), |t| t.label.clone())
     };
     let look = appearances.for_game(&laid.game_def_id);
-    let others = room.here().len() > 1;
-    scenes::of(look, &actor.piece, &badges, others, named)
+    scenes::of(look, &actor.piece, &badges, &room.here(), named)
 }
 
 #[cfg(test)]

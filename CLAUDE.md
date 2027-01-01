@@ -1850,6 +1850,21 @@ A game's own rules and its players' words keep their terms.
   `springs`) that comes to a position from nowhere: **as many as came, one after another**
   (`board::SPRINGS_APART`), each hidden until its own is out, and none that stood there already
   (`breach_of` counts them against the stage before, `Staged::before`).
+- `src/depths.rs`: a piece that takes others down under its area with it, and later comes up with them in
+  another (a piece's `depths`, format 109), another of `Rising`'s elements, in two acts (`Act`): `Sinks`
+  and `Surges`. **The look says by the choices' actions when** (`sinks`, `with`, `surges`), and who went is
+  read from what stood there before each selection of the move (`Table::move_told`, `Told::before`): the
+  board has taken them off already, so `board::begin_depths` lays them out as they stood, models of the
+  scene's own (`Sinker`), and holds those left behind and what is built there where they stood (`Stays`);
+  coming up, it is the board's own models that are kept out of sight until they burst out (`Surfacer`).
+  A move takes each by a selection of its own, so the scene asks for the rest of the move at once
+  (`Paced::together`), and one that comes later still gets an eddy of its own (`Sinking::joined`). A
+  seat's pool shows who is under only once they are (`Afloat`, `pools::without`), and their going is heard
+  as the scene's, not as pieces taken (`board::takes_under`). Three shaders told by uniforms:
+  `src/depths/water.wesl` the water, its whirl and what passes under it, `column.wesl` what it breaks out
+  of, `spray.wesl` what flies. `Act::times`, `Now::at`, `gone_round` (how far the whirl has turned: added
+  up, for its speed changes), `round`, `order`, `sunk`, `risen` and `Flung` have no Bevy systems in them.
+  Nothing in it flashes (tested). Not while the pieces are kept still.
 - `src/daze.rs`: stars wheeling in a ring of light round the head of a piece another's power sent where it
   is, for 3.2 s once it has landed (the view's `ext.view.dazed`, a list of `{ piece, color, at }`; the
   look's `[dazed]`, format 84). The next move waits for the first of it (`Paced::hold`), and **the camera

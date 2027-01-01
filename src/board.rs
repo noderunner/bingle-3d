@@ -63,6 +63,7 @@ use crate::breach::{self, Breaching, Diving, Printed, Struck, Swallowed};
 use crate::clearing::{self, Clearing};
 use crate::counts::Counted;
 use crate::crowd;
+use crate::depths::{self, Afloat, Deep, Sinker, Stays, Surfacer};
 use crate::drag::{Drag, Dragging, Source, Takes};
 use crate::environment::{BoardStand, Stand};
 use crate::globe::{self, Ball, Hanger, Hung};
@@ -106,6 +107,7 @@ impl Plugin for BoardPlugin {
         app.init_resource::<Toons>()
             .init_resource::<Rigs>()
             .init_resource::<Outlines>()
+            .init_resource::<Afloat>()
             .add_plugins(HandPlugin)
             .configure_sets(
                 Update,
@@ -142,6 +144,18 @@ impl Plugin for BoardPlugin {
                     begin_breach.after(sync_board).after(show_badges),
                     take_in.after(sync_board).after(show_badges),
                 )
+                    .before(leave_pieces)
+                    .before(Hands),
+            )
+            // Or it takes others down under the water with it, or comes up out of it with them (`depths.rs`).
+            .add_systems(
+                Update,
+                begin_depths
+                    .in_set(Laid)
+                    // What is built there may be another badge once they are gone.
+                    .after(sync_board)
+                    .after(show_badges)
+                    .before(show_pools)
                     .before(leave_pieces)
                     .before(Hands),
             )
@@ -1231,6 +1245,8 @@ struct PieceKit {
     /// board (`PieceLook::spring`).
     breaches: Option<crate::appearance::BreachLook>,
     springs: Option<crate::appearance::SpringLook>,
+    /// The water it takes others down into, and comes up out of (`PieceLook::depths`).
+    depths: Option<crate::appearance::DepthsLook>,
     /// Where its eyes are on its model, for a blizzard, the dark, a masque or an abyss, or its maw,
     /// for a mire (`PieceLook::eyes`).
     eyes: Vec<Vec3>,
@@ -2660,6 +2676,7 @@ impl Tools<'_> {
             awakens: look.and_then(crate::sea::Element::of),
             breaches: look.and_then(|l| l.breach.clone()),
             springs: look.and_then(|l| l.spring.clone()),
+            depths: look.and_then(|l| l.depths.clone()),
             eyes: look.map(|l| l.eyes()).unwrap_or_default(),
             falls: look.is_some_and(|l| l.clips.contains_key(rig::TAKEN)),
             second_uvs: assets::model_has_second_uvs(model),
@@ -3280,6 +3297,8 @@ fn place_pieces(
             .map(|(_, at)| *at),
         wanted,
     );
+    // Those the move takes under stand there until they are seen to go (`begin_depths`).
+    let under = plunge_of(table, kit).filter(|p| p.sinks && !still);
     for (entity, at) in shown {
         if wanted.contains(at) || kept.contains(entity) {
             continue;
@@ -3337,7 +3356,10 @@ fn place_pieces(
                     }
                     _ => false,
                 };
-                let falls = off && animate.is_some() && kit.piece(&at.piece.piece).falls;
+                let falls = off
+                    && animate.is_some()
+                    && (kit.piece(&at.piece.piece).falls
+                        || under.as_ref().is_some_and(|p| p.takes(at)));
                 if falls {
                     commands
                         .entity(*entity)
@@ -3348,6 +3370,7 @@ fn place_pieces(
                             Pickable::IGNORE,
                             Leaving {
                                 from: at.cell.clone(),
+                                piece: Some(at.piece.clone()),
                                 ..default()
                             },
                         ));
@@ -3951,6 +3974,552 @@ fn begin_breach(
     }
 }
 
+/// What a move does with a piece whose look has `depths`, and with those that go with it.
+struct Plunge<'a> {
+    look: &'a crate::appearance::DepthsLook,
+    /// Whether they go under, or come up.
+    sinks: bool,
+    /// The selection that has them do it, by its event's `seq`, and the move it is of.
+    began: u64,
+    impulse: u64,
+    /// Where, and what stood at each position before.
+    cell: String,
+    before: &'a crate::table::Cells,
+    /// Who: the piece itself, and then the others.
+    who: Vec<PieceOnBoard>,
+}
+
+impl Plunge<'_> {
+    /// Whether one standing so before it goes under with it.
+    fn takes(&self, at: &PieceAt) -> bool {
+        self.cell == at.cell && self.who.contains(&at.piece)
+    }
+}
+
+/// Which of `more` are not among `fewer`: of alike ones, as many as there are more.
+fn more_of(more: &[PieceOnBoard], fewer: &[PieceOnBoard]) -> Vec<PieceOnBoard> {
+    let mut left = fewer.to_vec();
+    let new = |p: &&PieceOnBoard| match left.iter().position(|q| q == *p) {
+        Some(i) => {
+            left.swap_remove(i);
+            false
+        }
+        None => true,
+    };
+    more.iter().filter(new).cloned().collect()
+}
+
+/// Whether a selection made is by one of these actions, or the one choice of one.
+fn made_by(actions: &[String], played: &crate::net::api::Played) -> bool {
+    actions.contains(&played.action) || actions.contains(&choice_of(played))
+}
+
+/// Whether a selection takes pieces under in a scene of it, which sounds as its look says (`depths.rs`).
+pub(crate) fn takes_under(look: &Appearance, played: &crate::net::api::Played) -> bool {
+    let mut deep = look.pieces.values().filter_map(|p| p.depths.as_ref());
+    deep.any(|d| made_by(&d.sinks, played) || made_by(&d.with, played))
+}
+
+/// That of the move shown, if it does: by the last of its selections that says so. The piece itself is told
+/// by where it no longer stands, or now does, for the selection may name neither it nor where.
+fn plunge_of<'a>(table: &'a Table, kit: &'a Kit) -> Option<Plunge<'a>> {
+    if table.again.is_some() && table.replaying() != Some(1) {
+        return None;
+    }
+    let deep = || {
+        let kinds = kit.pieces.iter();
+        kinds.filter_map(|(id, kind)| Some((id.as_str(), kind.depths.as_ref()?)))
+    };
+    let none: &[PieceOnBoard] = &[];
+    let (nth, told) = table.move_told.iter().enumerate().rfind(|(_, told)| {
+        let its = |look: &crate::appearance::DepthsLook| {
+            made_by(&look.sinks, &told.played) || made_by(&look.surges, &told.played)
+        };
+        deep().any(|(_, look)| its(look))
+    })?;
+    deep().find_map(|(id, look)| {
+        let sinks = made_by(&look.sinks, &told.played);
+        if !sinks && !made_by(&look.surges, &told.played) {
+            return None;
+        }
+        let with = table.move_told[nth + 1..]
+            .iter()
+            .take_while(|t| sinks && made_by(&look.with, &t.played))
+            .count();
+        let after = table.after_told(nth + with);
+        let (from, to) = if sinks {
+            (&told.before, after)
+        } else {
+            (after, &told.before)
+        };
+        from.iter().find_map(|(cell, stack)| {
+            let there = to.get(cell).map_or(none, Vec::as_slice);
+            let mut who = more_of(stack, there);
+            let color = &told.played.color;
+            let leads = who
+                .iter()
+                .position(|p| p.piece == id && (color.is_empty() || p.color == *color))?;
+            let piece = who.remove(leads);
+            who.retain(|p| p.color == piece.color);
+            who.insert(0, piece);
+            Some(Plunge {
+                look,
+                sinks,
+                began: told.seq,
+                impulse: told.played.impulse,
+                cell: cell.clone(),
+                before: &told.before,
+                who,
+            })
+        })
+    })
+}
+
+/// How a board's pieces stood before a move, with what is built there now: each piece of the position `cell`,
+/// and each badge's piece there.
+fn stood_before(
+    table: &Table,
+    kit: &Kit,
+    (cell, cells): (&str, &crate::table::Cells),
+) -> (Vec<PieceAt>, Vec<BadgeAt>) {
+    let marks = Marks::of(&table.state.state);
+    let pieces = pieces_in(kit, &marks, cells, &[], |_| 0);
+    let scale = (kit.crowd.as_ref()).map_or(1.0, |c| kit.crowd_scale(c, &marks, cells, None));
+    let stack = cells.get(cell).map_or(&[][..], Vec::as_slice);
+    (
+        pieces.into_iter().filter(|at| at.cell == cell).collect(),
+        kit.badges_stand(&marks, (cell, stack), scale),
+    )
+}
+
+/// What else `begin_depths` tells of a scene it begins, or goes on with: the stage, the moves that wait, and
+/// who is still over the water.
+type Tells<'w, 's> = (
+    Director<'w, 's>,
+    Option<ResMut<'w, crate::net::Paced>>,
+    ResMut<'w, Afloat>,
+);
+
+/// What stands on the board as a piece goes under there or comes up: the pieces, the badges', and those just
+/// taken off it.
+type Around<'w, 's> = (
+    Query<
+        'w,
+        's,
+        (
+            Entity,
+            Ref<'static, PieceAt>,
+            &'static Transform,
+            Option<&'static Rest>,
+            Option<&'static Dropping>,
+        ),
+    >,
+    Query<'w, 's, (Entity, Ref<'static, BadgeAt>)>,
+    Query<'w, 's, (Entity, &'static Leaving, &'static Transform)>,
+);
+
+/// As a move that takes a piece under is shown, or one that brings it up (`plunge_of`), begins the scene of
+/// it (`depths.rs`) where it stood or now does; and takes along whoever the move's next selections add. As
+/// with a piece carried across, the models are looked for until they are laid. Not with *Still pieces*.
+#[allow(clippy::type_complexity)]
+fn begin_depths(
+    mut commands: Commands,
+    (watch, graphics): (Res<WatchStatus>, Option<Res<crate::graphics::Graphics>>),
+    roots: Query<(Entity, &Kit), With<BoardRoot>>,
+    (mut director, mut paced, mut afloat): Tells,
+    mut scenes: Query<(Entity, &mut crate::sea::Rising, &mut Deep)>,
+    around: Around,
+    (mut seen, mut begun): (
+        Local<Option<((String, Tick), bool)>>,
+        Local<Option<(String, u64)>>,
+    ),
+) {
+    let Some(table) = watch.table.as_ref() else {
+        return;
+    };
+    let Some(tick) = table.tick() else {
+        return;
+    };
+    let key = (table.room_code.clone(), tick);
+    if !seen.as_ref().is_some_and(|(was, _)| *was == key) {
+        *seen = Some((key, true));
+    }
+    let Some((_, waiting)) = seen.as_mut().filter(|(_, waiting)| *waiting) else {
+        return;
+    };
+    *waiting = false;
+    // The move goes on by selections of its own, and the scene with it.
+    let now = table.state.move_seq;
+    let impulse = table.played.as_ref().map(|(_, p)| p.impulse);
+    for (_, mut rising, deep) in &mut scenes {
+        if Some(deep.impulse) == impulse && rising.seq != now && rising.cut.is_none() {
+            director.goes_on(rising.seq, now);
+            rising.seq = now;
+        }
+    }
+    let Ok((root, kit)) = roots.single() else {
+        return;
+    };
+    let Some(plunge) = plunge_of(table, kit) else {
+        *begun = None;
+        return;
+    };
+    if graphics.is_some_and(|g| g.still_pieces) {
+        return;
+    }
+    let Some(centre) = kit.layout.centres.get(&plunge.cell).copied() else {
+        return;
+    };
+    let key = (table.room_code.clone(), plunge.began);
+    let scene = scenes
+        .iter_mut()
+        .find(|(_, s, deep)| deep.began == plunge.began && s.cut.is_none());
+    // Its scene is over, or was cut short.
+    if scene.is_none() && *begun == Some(key.clone()) {
+        return;
+    }
+    let mut laid = Plunging {
+        commands: &mut commands,
+        table,
+        kit,
+        root,
+        centre,
+        director: &mut director,
+        plunge: &plunge,
+    };
+    let done = if plunge.sinks {
+        laid.take_under(scene, &around, &mut afloat);
+        true
+    } else {
+        scene.is_some() || laid.bring_up(&around.0)
+    };
+    if !done {
+        *waiting = true;
+        return;
+    }
+    if *begun != Some(key.clone()) {
+        *begun = Some(key);
+        if let Some(paced) = &mut paced {
+            paced.together(plunge.impulse);
+        }
+    }
+}
+
+/// What a scene of a plunge is laid with.
+struct Plunging<'a, 'w, 's, 'dw, 'ds> {
+    commands: &'a mut Commands<'w, 's>,
+    table: &'a Table,
+    kit: &'a Kit,
+    root: Entity,
+    centre: Vec3,
+    director: &'a mut Director<'dw, 'ds>,
+    plunge: &'a Plunge<'a>,
+}
+
+/// How a piece fills the space where it stands, in metres on the board: how far it reaches from its middle,
+/// how tall it is, and how far under it is out of sight.
+fn fills(kit: &Kit, piece: &str, at: &Transform) -> (f32, f32, f32) {
+    let kind = kit.piece(piece);
+    let s = at.scale / kind.size;
+    let across = (kind.high - kind.low).abs();
+    let tall = kind.height * s.y;
+    (
+        0.5 * across.x.max(across.z) * s.x,
+        tall,
+        tall + PASSAGE_CLEAR,
+    )
+}
+
+impl Plunging<'_, '_, '_, '_, '_> {
+    /// The scene itself, its middle where the piece stands so.
+    fn scene(
+        &mut self,
+        act: depths::Act,
+        stands: &Transform,
+        (dry, went): (Vec<Vec3>, Vec<depths::Went>),
+    ) -> Entity {
+        let (table, kit, plunge) = (self.table, self.kit, self.plunge);
+        let piece = &plunge.who[0];
+        let mut foot = stands.translation;
+        foot.y = kit.top(&plunge.cell) + portal::LIFT;
+        let (reach, tall, _) = fills(kit, &piece.piece, stands);
+        let element = crate::sea::Element::Depths(plunge.look.clone(), act);
+        let at = (plunge.cell.as_str(), foot);
+        let staged = (self.director).stage(table, at, &piece.color, element.lasts());
+        let seq = table.state.move_seq;
+        let scene =
+            crate::sea::Rising::new(plunge.cell.clone(), reach, tall, element, seq).on(staged);
+        let deep = Deep {
+            began: plunge.began,
+            impulse: plunge.impulse,
+            by: staged.view.scale,
+            foot: stands.translation,
+            went,
+            dry,
+            ..default()
+        };
+        let name = Name::new(format!("Dark water over {}", plunge.cell));
+        let bundle = (name, scene.lies(foot), scene, deep, Visibility::default());
+        self.commands.spawn((bundle, ChildOf(self.root))).id()
+    }
+
+    /// What is built there, each standing so: where it is from `foot`, and how far it reaches.
+    fn built(&self, badges: &[BadgeAt], foot: Vec3) -> Vec<Vec3> {
+        let (kit, cell) = (self.kit, self.plunge.cell.as_str());
+        let stand = badges.iter().filter_map(|b| {
+            let kind = kit.badges.get(&b.key)?.piece_at(cell);
+            let at = kit.badge_rest(b, self.centre);
+            let from = at.translation.xz() - foot.xz();
+            Some(from.extend(0.92 * fills(kit, kind, &at).0))
+        });
+        stand.collect()
+    }
+
+    /// Those that go under stand where they stood before the move, in the scene, which begins with the first
+    /// of them; what stays is held where it was.
+    fn take_under(
+        &mut self,
+        scene: Option<(Entity, Mut<crate::sea::Rising>, Mut<Deep>)>,
+        (pieces, badges, leaving): &Around,
+        afloat: &mut Afloat,
+    ) {
+        let (table, kit, plunge, centre) = (self.table, self.kit, self.plunge, self.centre);
+        let cell = plunge.cell.as_str();
+        let (before, badges_before) = stood_before(table, kit, (cell, plunge.before));
+        let rests: Vec<Transform> = before.iter().map(|at| kit.rest_of(at, centre)).collect();
+        let have = (scene.as_ref()).map_or(Vec::new(), |(.., deep)| deep.went.clone());
+        let mut free: Vec<usize> = (0..before.len())
+            .filter(|i| !have.iter().any(|w| w.was == *i))
+            .collect();
+        // The one of its kind that stood nearest there, or the last of them.
+        let mut stood = |piece: &PieceOnBoard, at: Option<&Transform>| {
+            let its = free.iter().enumerate();
+            let its = its.filter(|(_, i)| before[**i].piece == *piece);
+            let (place, _) = match at {
+                Some(at) => {
+                    let off = |i: usize| rests[i].translation.distance(at.translation);
+                    its.min_by(|a, b| off(*a.1).total_cmp(&off(*b.1)))?
+                }
+                None => its.max_by_key(|(_, i)| before[**i].nth)?,
+            };
+            Some(free.swap_remove(place))
+        };
+        let had: Vec<PieceOnBoard> = have.iter().map(|w| w.piece.clone()).collect();
+        let new = more_of(&plunge.who, &had);
+        if new.is_empty() {
+            return;
+        }
+        let mut gone: Vec<(Entity, &PieceOnBoard, &Transform)> = leaving
+            .iter()
+            .filter(|(_, l, _)| l.from == cell)
+            .filter_map(|(entity, l, at)| Some((entity, l.piece.as_ref()?, at)))
+            .collect();
+        // Each with its model, if that is on the board still, and where it stood.
+        let mut going: Vec<(PieceOnBoard, Option<Entity>, Transform, usize)> = Vec::new();
+        for piece in new {
+            let model = gone.iter().position(|(_, p, _)| **p == piece);
+            let model = model.map(|i| gone.swap_remove(i));
+            let Some(was) = stood(&piece, model.map(|(.., at)| at)) else {
+                continue;
+            };
+            let at = model.map_or(rests[was], |(.., at)| *at);
+            going.push((piece, model.map(|(entity, ..)| entity), at, was));
+        }
+        let leads = have.is_empty();
+        let Some(stands) = going.first().map(|(_, _, at, _)| *at) else {
+            return;
+        };
+        let foot = (scene.as_ref()).map_or(stands.translation, |(.., deep)| deep.foot);
+        let first = usize::from(leads);
+        let from: Vec<Vec2> = (going[first..].iter())
+            .map(|(_, _, at, _)| (at.translation - foot).xz())
+            .collect();
+        let order = depths::order(&from);
+        let already = have.iter().filter(|w| w.nth.is_some()).count();
+        let nth = |i: usize| {
+            let rank = order.iter().position(|o| *o + first == i);
+            (i >= first).then(|| already + rank.unwrap_or(0))
+        };
+        let went = going
+            .iter()
+            .enumerate()
+            .map(|(i, (piece, .., was))| depths::Went {
+                piece: piece.clone(),
+                was: *was,
+                nth: nth(i),
+            });
+        // One that comes once the water has closed finds those who stayed where the board has them now.
+        let mut closed = false;
+        let entity = match scene {
+            Some((entity, mut rising, mut deep)) => {
+                let secs = rising.secs;
+                if let crate::sea::Element::Depths(_, depths::Act::Sinks(sinking)) =
+                    &mut rising.element
+                {
+                    closed = secs >= sinking.closes();
+                    from.iter().for_each(|_| sinking.joined(secs));
+                }
+                let lasts = rising.element.lasts();
+                self.director.lasts(rising.seq, lasts);
+                deep.went.extend(went);
+                entity
+            }
+            None => {
+                let act = depths::Act::Sinks(depths::Sinking::of(from.len()));
+                let dry = self.built(&badges_before, stands.translation);
+                let went = went.collect();
+                self.scene(act, &stands, (dry, went))
+            }
+        };
+        let foot = foot.xz();
+        // What stays stands in the way of those dragged round.
+        let mut others: Vec<(Vec2, f32)> = Vec::new();
+        for (entity_there, at, ..) in pieces.iter().filter(|(_, at, ..)| at.cell == cell) {
+            let now = kit.rest_of(&at, centre);
+            let kind = &at.piece.piece;
+            let was = stood(&at.piece, Some(&now)).filter(|_| !closed);
+            let at = was.map_or(now, |was| rests[was]);
+            others.push((at.translation.xz() - foot, fills(kit, kind, &at).0));
+            if !closed {
+                self.stays(entity_there, entity, at, false);
+            }
+        }
+        for (entity_there, badge) in badges.iter().filter(|(_, at)| at.cell == cell) {
+            let Some(was) = badges_before.iter().find(|b| b.key == badge.key) else {
+                continue;
+            };
+            let at = kit.badge_rest(was, centre);
+            if let Some(kind) = kit.badges.get(&was.key).map(|b| b.piece_at(cell)) {
+                others.push((at.translation.xz() - foot, fills(kit, kind, &at).0));
+            }
+            if !closed {
+                self.stays(entity_there, entity, at, badge.is_added());
+            }
+        }
+        let area = self.director.area(cell).cloned();
+        let inside =
+            |p: Vec2| (area.as_ref()).is_none_or(|area| crate::areas::holds(area, p + foot));
+        for (i, (piece, model, at, was)) in going.into_iter().enumerate() {
+            let nth = nth(i);
+            let (reach, _, depth) = fills(kit, &piece.piece, &at);
+            let from = at.translation.xz() - foot;
+            let way = depths::Drawn {
+                from,
+                round: depths::round(from, reach, &others, inside),
+                depth,
+                own: chance(cell, was, 8),
+            };
+            afloat.0.push(piece.clone());
+            let kind = kit.piece(&piece.piece);
+            let sinker = Sinker {
+                scene: entity,
+                piece: piece.clone(),
+                nth,
+                from: at,
+                way,
+                begun: false,
+            };
+            let name = Name::new(format!("{} going under", piece.piece));
+            match model {
+                Some(model) => {
+                    let mut model = self.commands.entity(model);
+                    model.remove::<(Leaving, Stays)>();
+                    model.insert((name, sinker, at));
+                }
+                None => {
+                    self.commands.spawn((
+                        name,
+                        Mesh3d(kind.mesh.clone()),
+                        MeshMaterial3d(kit.wears(kind, &piece.color)),
+                        at,
+                        OfKind(piece.piece.clone()),
+                        Pickable::IGNORE,
+                        ChildOf(self.root),
+                        sinker,
+                    ));
+                }
+            }
+        }
+    }
+
+    /// This is held so until the scene is over: from where it is held already, if it is, or from where it
+    /// is, but for what was laid just now, which is there `at_once`.
+    fn stays(&mut self, it: Entity, scene: Entity, at: Transform, at_once: bool) {
+        let mut it = self.commands.entity(it);
+        it.entry::<Stays>()
+            .and_modify(move |mut s| s.at = at)
+            .or_insert(Stays::at(scene, at, at_once));
+    }
+
+    /// Those that come up are out of sight where the board has laid them until they do. False where it has not
+    /// laid all of them yet.
+    #[allow(clippy::type_complexity)]
+    fn bring_up(
+        &mut self,
+        pieces: &Query<(
+            Entity,
+            Ref<PieceAt>,
+            &Transform,
+            Option<&Rest>,
+            Option<&Dropping>,
+        )>,
+    ) -> bool {
+        let (kit, plunge) = (self.kit, self.plunge);
+        let mut there: Vec<_> = pieces
+            .iter()
+            .filter(|(_, at, ..)| at.cell == plunge.cell)
+            .collect();
+        // Those laid last first, where several alike stand there.
+        there.sort_by_key(|(_, at, ..)| std::cmp::Reverse((at.is_added(), at.nth)));
+        let mut come: Vec<(Entity, &PieceOnBoard, Transform)> = Vec::new();
+        for piece in &plunge.who {
+            let Some(i) = there.iter().position(|(_, at, ..)| at.piece == *piece) else {
+                return false;
+            };
+            let (entity, _, t, rest, dropping) = there.remove(i);
+            let mut stands = rest.map_or(*t, |r| r.0);
+            if let Some(dropping) = dropping {
+                stands.translation.y = dropping.to;
+            }
+            come.push((entity, piece, stands));
+        }
+        let stands = come[0].2;
+        let (_, badges) = stood_before(
+            self.table,
+            kit,
+            (&plunge.cell, &self.table.state.state.cells),
+        );
+        let dry = self.built(&badges, stands.translation);
+        let scene = self.scene(depths::Act::Surges, &stands, (dry, Vec::new()));
+        let foot = stands.translation.xz();
+        for (n, (entity, piece, to)) in come.into_iter().enumerate() {
+            let (_, tall, depth) = fills(kit, &piece.piece, &to);
+            let own = chance(&plunge.cell, n, 9);
+            let led = fills(kit, &plunge.who[0].piece, &stands).1;
+            let thrown = (n > 0).then(|| depths::Flung {
+                to: to.translation.xz() - foot,
+                high: led * (0.45 + 0.45 * own),
+                depth,
+                own,
+            });
+            let surfacer = Surfacer {
+                scene,
+                to,
+                depth,
+                tall,
+                thrown,
+                begun: false,
+            };
+            self.commands.entity(entity).remove::<Dropping>().insert((
+                Visibility::Hidden,
+                Rest(to),
+                surfacer,
+            ));
+        }
+        true
+    }
+}
+
 /// What is taken off the board where a piece bursts out of the ground goes with it: a piece is thrown
 /// up and into its maw (`Swallowed`), and what was built there gives way to its wreck.
 fn take_in(
@@ -4017,6 +4586,8 @@ pub(crate) struct Leaving {
     /// Where it stood, and whether it was a badge's: built there, not standing there.
     pub(crate) from: String,
     built: bool,
+    /// Which piece it was, if it was one.
+    piece: Option<PieceOnBoard>,
     secs: f32,
     /// Its size as it began to go, once seen.
     scale: Option<Vec3>,
@@ -4561,17 +5132,29 @@ fn wanted_pieces(
     turn: Option<&Turn>,
     coming: &[(&str, String)],
 ) -> Vec<PieceAt> {
-    let mut out = Vec::new();
     let marks = Marks::during(&table.state.state, turn);
     let cells = crowd_cells(table, kit, turn, coming);
     // How many of those at each position the move puts down: the last there.
     let new_at = |cell: &str| coming.iter().filter(|(c, _)| *c == cell).count();
+    pieces_in(kit, &marks, &cells, previews, new_at)
+}
+
+/// Every piece at these positions, as `wanted_pieces` says how each is drawn, but for the last there that
+/// `new_at` counts.
+fn pieces_in(
+    kit: &Kit,
+    marks: &Marks,
+    cells: &BTreeMap<String, Vec<PieceOnBoard>>,
+    previews: &[&Position],
+    new_at: impl Fn(&str) -> usize,
+) -> Vec<PieceAt> {
+    let mut out = Vec::new();
     let scale = kit
         .crowd
         .as_ref()
-        .map_or(1.0, |crowd| kit.crowd_scale(crowd, &marks, &cells, None));
-    for (cell, stack) in &cells {
-        let mut under = kit.floor(&marks, cell);
+        .map_or(1.0, |crowd| kit.crowd_scale(crowd, marks, cells, None));
+    for (cell, stack) in cells {
+        let mut under = kit.floor(marks, cell);
         let alone = |layer: usize, piece: PieceOnBoard, under: f32, showing: u8| PieceAt {
             cell: cell.clone(),
             layer,
@@ -4589,7 +5172,7 @@ fn wanted_pieces(
                 groups,
                 crowd: stood,
                 badges: on,
-            } = kit.crowded(crowd, &marks, (cell, stack), scale);
+            } = kit.crowded(crowd, marks, (cell, stack), scale);
             let micro = |at: Vec2| {
                 (
                     (at.x * 1e6_f32).round() as i32,
@@ -4600,7 +5183,7 @@ fn wanted_pieces(
             let new = stack.len().saturating_sub(new_at(cell));
             // One that stands on a badge's piece: in its middle, on what it rests things at,
             // which is as much lower as the crowd is smaller.
-            for ((_, badge), (at, place)) in kit.badges_at(&marks, cell).into_iter().zip(&on) {
+            for ((_, badge), (at, place)) in kit.badges_at(marks, cell).into_iter().zip(&on) {
                 if let Some(place) = place.filter(|p| *p < new) {
                     let rests = kit.piece(badge).rests * stood.scale;
                     out.push(PieceAt {
@@ -7658,7 +8241,7 @@ fn lay_pool(
 #[allow(clippy::type_complexity)]
 fn show_pools(
     mut commands: Commands,
-    watch: Res<WatchStatus>,
+    (watch, afloat): (Res<WatchStatus>, Res<Afloat>),
     appearances: Option<Res<Appearances>>,
     kits: KitOf,
     mut pools: Query<(&mut crate::pools::Pool, &Children)>,
@@ -7666,7 +8249,7 @@ fn show_pools(
     mut standing: Query<(&mut crate::pools::Standing, &Transform)>,
 ) {
     use crate::pools::{self, Standing};
-    if pools.is_empty() || !watch.is_changed() {
+    if pools.is_empty() || !(watch.is_changed() || afloat.is_changed()) {
         return;
     }
     let Some(table) = &watch.table else {
@@ -7686,7 +8269,7 @@ fn show_pools(
         .and_then(Turn::preview)
         .unwrap_or(&table.state.state);
     for (mut pool, under) in &mut pools {
-        let holds = pools::held(said, position, pool.seat);
+        let holds = pools::without(pools::held(said, position, pool.seat), &afloat.0);
         if holds == pool.holds {
             continue;
         }
@@ -12477,6 +13060,13 @@ fn unknown_moments(
                 .iter()
                 .filter(|a| !actions.iter().any(|d| d.id == **a))
                 .map(move |a| format!("piece {id}: rises by {a}, which is no action of the game"))
+        }))
+        .chain(look.pieces.iter().flat_map(|(id, piece)| {
+            let depths = piece.depths.iter();
+            depths
+                .flat_map(|d| d.sinks.iter().chain(&d.with).chain(&d.surges))
+                .filter(|a| !actions.iter().any(|d| d.id == **a))
+                .map(move |a| format!("piece {id}: depths by {a}, which is no action of the game"))
         }))
         .collect()
 }
@@ -19425,6 +20015,317 @@ rises = ["conjure"]
                 on(&mut app, &mut heard, length + 0.2);
                 assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0, "{scene}");
             }
+        }
+
+        /// A game whose whale takes others of its color under with it, and comes up with them (`depths.rs`):
+        /// it stands on a1 with two fish and a keeper of another's.
+        fn with_a_whale(still_pieces: bool) -> App {
+            let mut app = app();
+            app.init_asset::<AnimationClip>()
+                .init_asset::<AnimationGraph>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .add_plugins((
+                    rig::RigPlugin,
+                    crate::sea::SeaSystems,
+                    crate::depths::DepthsSystems,
+                ))
+                .insert_resource(crate::graphics::Graphics {
+                    still_pieces,
+                    ..default()
+                })
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    Duration::from_millis(50),
+                ));
+            let look = Appearance::parse(
+                r#"
+games = ["t-depths"]
+[board]
+gather = "crowd"
+[pieces.keeper]
+model = "models/rigged_pawn.glb"
+[pieces.fish]
+model = "models/rigged_pawn.glb"
+[pieces.whale]
+model = "models/rigged_pawn.glb"
+clips = { stands = "idle", sinks = "spin", surges = "arrive" }
+depths = { sinks = ["dive"], with = ["bring"], surges = ["rise"], sounds = { turns = "sounds/groan.ogg", drags = "sounds/tick.ogg", sinks = "sounds/thump.ogg", closes = "sounds/cheer.ogg", bursts = "sounds/thump.ogg" } }
+"#,
+            )
+            .unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            app.insert_resource(Appearances(vec![look]));
+            let table = grid_table("t-depths", &[("a1", WITH_A_WHALE), ("c3", &[])]);
+            app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..3 {
+                app.update();
+            }
+            app
+        }
+
+        const WITH_A_WHALE: &[(&str, &str)] = &[
+            ("whale", "green"),
+            ("fish", "green"),
+            ("fish", "green"),
+            ("keeper", "white"),
+        ];
+
+        /// A selection of green's move `impulse`, which leaves these on a1 and c3; `ply` moves are whole then.
+        fn selects(
+            app: &mut App,
+            (seq, impulse, ply): (u64, u64, u64),
+            action: &str,
+            a1: &[(&str, &str)],
+            c3: &[(&str, &str)],
+        ) {
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse,
+                made_for: false,
+                played: crate::net::api::Played {
+                    action: action.into(),
+                    color: "green".into(),
+                    ..Default::default()
+                },
+                seq,
+                state: stacks(ply, &[("a1", a1), ("c3", c3)]),
+            });
+        }
+
+        /// Who goes under, in the order they do, the whale itself last, and whether each is still where it
+        /// stood.
+        fn sinking(app: &mut App) -> Vec<(String, bool)> {
+            let mut q = (app.world_mut()).query::<(&crate::depths::Sinker, &Transform)>();
+            let mut all: Vec<_> = q
+                .iter(app.world())
+                .map(|(s, t)| {
+                    let still = s.from.translation.distance(t.translation) < 1e-6;
+                    (s.nth.unwrap_or(usize::MAX), s.piece.piece.clone(), still)
+                })
+                .collect();
+            all.sort();
+            all.into_iter().map(|(_, p, still)| (p, still)).collect()
+        }
+
+        #[test]
+        fn a_piece_takes_others_under_with_it_one_after_another_and_goes_last() {
+            use crate::depths::{Afloat, Sinking, Stays};
+            let mut app = with_a_whale(false);
+            heard_of_the_sea(&mut app);
+            let mut q = app.world_mut().query::<(Entity, &PieceAt, &Transform)>();
+            let (keeper, stood) = (q.iter(app.world()))
+                .find(|(_, at, _)| at.piece.piece == "keeper")
+                .map(|(e, _, t)| (e, *t))
+                .unwrap();
+            // Two selections of one move come at once, as one's own do; the third once it has begun, and
+            // ends the move.
+            let (fish, keep) = (("fish", "green"), ("keeper", "white"));
+            selects(&mut app, (2, 7, 6), "dive", &[fish, fish, keep], &[]);
+            selects(&mut app, (3, 7, 6), "bring", &[fish, keep], &[]);
+            let (mut secs, mut heard) = (0.0, Vec::new());
+            let on = |app: &mut App, heard: &mut Vec<String>, secs: &mut f32, until: f32| {
+                while *secs < until {
+                    app.update();
+                    *secs += 0.05;
+                    heard.extend(heard_of_the_sea(app).0);
+                }
+            };
+            on(&mut app, &mut heard, &mut secs, 0.5);
+            let all = |who: &[(&str, bool)]| -> Vec<(String, bool)> {
+                who.iter().map(|(p, s)| (p.to_string(), *s)).collect()
+            };
+            assert_eq!(sinking(&mut app), all(&[("fish", true), ("whale", true)]));
+            assert_eq!(app.world().resource::<Afloat>().0.len(), 2);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1);
+            assert_eq!(heard, ["sounds/groan.ogg"]);
+            selects(&mut app, (4, 7, 7), "bring", &[keep], &[]);
+            on(&mut app, &mut heard, &mut secs, 0.7);
+            assert_eq!(
+                sinking(&mut app),
+                all(&[("fish", true), ("fish", true), ("whale", true)])
+            );
+            assert_eq!(
+                how_many::<crate::sea::Rising>(&mut app),
+                1,
+                "the same scene"
+            );
+            // The keeper is held where it stood, though the board has closed the gaps.
+            let rest = app.world().get::<Rest>(keeper).map(|r| r.0.translation);
+            assert_ne!(rest.unwrap(), stood.translation);
+            assert_eq!(app.world().get::<Transform>(keeper).unwrap(), &stood);
+            // One after another, the whale last; and nobody twice.
+            let when = Sinking::of(2);
+            on(&mut app, &mut heard, &mut secs, when.with[1] - 0.05);
+            assert_eq!(sinking(&mut app)[0], ("fish".to_string(), false));
+            assert_eq!(sinking(&mut app)[2], ("whale".to_string(), true));
+            let gone = when.with[1] + crate::depths::GOES + 0.1;
+            on(&mut app, &mut heard, &mut secs, gone);
+            assert_eq!(sinking(&mut app), all(&[("whale", false)]));
+            assert_eq!(app.world().resource::<Afloat>().0.len(), 1);
+            on(&mut app, &mut heard, &mut secs, when.closes() + 0.15);
+            assert!(sinking(&mut app).is_empty());
+            assert!(app.world().resource::<Afloat>().0.is_empty());
+            assert_eq!(
+                heard,
+                [
+                    "sounds/groan.ogg",
+                    "sounds/tick.ogg",
+                    "sounds/tick.ogg",
+                    "sounds/thump.ogg",
+                    "sounds/cheer.ogg"
+                ]
+            );
+            assert!(app.world().get::<Stays>(keeper).is_none());
+            on(&mut app, &mut heard, &mut secs, when.closes() + 3.0);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert_eq!(how_many::<Leaving>(&mut app), 0);
+            let now = app.world().get::<Transform>(keeper).unwrap().translation;
+            assert!(
+                now.distance(rest.unwrap()) < 1e-3,
+                "it closes the gap at last"
+            );
+        }
+
+        /// One sent after the piece once the water has closed over that goes alone: nobody is taken under
+        /// twice, and those who stay are left where the board has them.
+        #[test]
+        fn one_sent_after_the_water_has_closed_goes_alone_in_the_same_scene() {
+            use crate::depths::{Afloat, Sinking, Stays};
+            let mut app = with_a_whale(false);
+            let (fish, keep) = (("fish", "green"), ("keeper", "white"));
+            selects(&mut app, (2, 7, 6), "dive", &[fish, fish, keep], &[]);
+            let closes = Sinking::of(0).closes();
+            for _ in 0..((closes + 0.8) / 0.05) as usize {
+                app.update();
+            }
+            assert!(sinking(&mut app).is_empty());
+            assert!(app.world().resource::<Afloat>().0.is_empty());
+            selects(&mut app, (3, 7, 7), "bring", &[fish, keep], &[]);
+            app.update();
+            assert_eq!(sinking(&mut app), [("fish".to_string(), true)]);
+            let over = &app.world().resource::<Afloat>().0;
+            assert!(over.iter().all(|p| p.piece == "fish") && over.len() == 1);
+            assert_eq!(how_many::<Stays>(&mut app), 0);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1);
+            for _ in 0..50 {
+                app.update();
+            }
+            assert!(sinking(&mut app).is_empty(), "it has gone");
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 1);
+            for _ in 0..70 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+        }
+
+        #[test]
+        fn a_piece_goes_under_alone_and_the_next_move_cuts_it_short() {
+            let mut app = with_a_whale(false);
+            let (fish, keep) = (("fish", "green"), ("keeper", "white"));
+            let left = &[fish, fish, keep];
+            selects(&mut app, (2, 7, 7), "dive", left, &[]);
+            for _ in 0..30 {
+                app.update();
+            }
+            assert_eq!(sinking(&mut app).len(), 1, "the others stay");
+            // Another's move: the water goes, and nothing is left of who was in it.
+            selects(&mut app, (3, 8, 8), "wait", left, &[]);
+            for _ in 0..12 {
+                app.update();
+            }
+            assert!(sinking(&mut app).is_empty());
+            assert_eq!(how_many::<crate::depths::Stays>(&mut app), 0);
+            for _ in 0..16 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert!(app.world().resource::<crate::depths::Afloat>().0.is_empty());
+        }
+
+        /// Up they come together, unseen until they do, and stand where the board has them.
+        #[test]
+        fn a_piece_comes_up_with_the_others_and_all_stand_where_they_rest() {
+            use crate::depths::{BURSTS, Surfacer};
+            let mut app = with_a_whale(false);
+            let (fish, whale) = (("fish", "green"), ("whale", "green"));
+            let keep: &[(&str, &str)] = &[("keeper", "white")];
+            selects(&mut app, (2, 7, 7), "wait", keep, &[fish]);
+            for _ in 0..40 {
+                app.update();
+            }
+            selects(&mut app, (3, 8, 8), "rise", keep, &[fish, whale, fish]);
+            for _ in 0..3 {
+                app.update();
+            }
+            // The fish that was there stays as it is.
+            let seen = |app: &mut App| -> usize {
+                let mut q = app.world_mut().query::<(&PieceAt, Option<&Visibility>)>();
+                (q.iter(app.world()))
+                    .filter(|(at, seen)| at.cell == "c3" && *seen != Some(&Visibility::Hidden))
+                    .count()
+            };
+            assert_eq!(how_many::<Surfacer>(&mut app), 2);
+            assert_eq!(seen(&mut app), 1);
+            while how_many::<Surfacer>(&mut app) == 2 {
+                app.update();
+                let mut q = app.world_mut().query::<&crate::sea::Rising>();
+                let secs = q.single(app.world()).unwrap().secs;
+                assert!(secs < BURSTS + 1.2, "nothing has landed at {secs}");
+                if secs < BURSTS - 0.05 {
+                    assert_eq!(seen(&mut app), 1, "at {secs}");
+                }
+            }
+            for _ in 0..(20.0 * 5.0) as u32 {
+                app.update();
+            }
+            assert_eq!(seen(&mut app), 3);
+            assert_eq!(how_many::<Surfacer>(&mut app), 0);
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            let mut q = app.world_mut().query::<(&Transform, &Rest)>();
+            for (at, rest) in q.iter(app.world()) {
+                assert!(at.translation.distance(rest.0.translation) < 1e-4);
+                assert!(at.rotation.angle_between(rest.0.rotation) < 1e-3);
+            }
+        }
+
+        #[test]
+        fn coming_up_cut_short_shows_them_all_at_once() {
+            let mut app = with_a_whale(false);
+            let keep: &[(&str, &str)] = &[("keeper", "white")];
+            let up: &[(&str, &str)] = &[("whale", "green"), ("fish", "green")];
+            selects(&mut app, (2, 7, 7), "wait", keep, &[]);
+            app.update();
+            selects(&mut app, (3, 8, 8), "rise", keep, up);
+            for _ in 0..10 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::depths::Surfacer>(&mut app), 2);
+            selects(&mut app, (4, 9, 9), "wait", keep, up);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::depths::Surfacer>(&mut app), 0);
+            for kind in ["whale", "fish"] {
+                assert_eq!(seen_at(&mut app, kind), [("c3".to_string(), true)]);
+            }
+        }
+
+        #[test]
+        fn with_still_pieces_none_go_under_or_come_up_in_a_scene() {
+            let mut app = with_a_whale(true);
+            let keep: &[(&str, &str)] = &[("keeper", "white")];
+            selects(&mut app, (2, 7, 7), "dive", keep, &[]);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert!(sinking(&mut app).is_empty());
+            selects(&mut app, (3, 8, 8), "rise", keep, &[("whale", "green")]);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(how_many::<crate::sea::Rising>(&mut app), 0);
+            assert_eq!(seen_at(&mut app, "whale"), [("c3".to_string(), true)]);
         }
 
         /// A game whose beast breaks up through the ground (`breach.rs`), in the first of two stages:

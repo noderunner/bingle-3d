@@ -455,6 +455,7 @@ fn table_of(info: GameInfo, position: Position) -> Table {
         info,
         last_move: None,
         played: None,
+        move_told: Vec::new(),
         timing: None,
         running: None,
         timed_seq: 0,

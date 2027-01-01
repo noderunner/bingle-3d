@@ -5467,3 +5467,16 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     the selection names it.
     **What a selection made puts down is told by that selection alone** (`Turn::shown_placed`): one that names no
     piece was drawn as the piece of whatever could be chosen next there.
+55. **A piece goes under with others and comes up with them** (look format 109, 2026-12-31; asked for by the
+    maintainer). Pieces that left an area together, to come back elsewhere together, were carried to a seat's pool and
+    back one by one like any others. A piece's `depths` names the actions that take it down (`sinks`), those that send
+    others after it in the same move (`with`) and those that bring all of them back (`surges`), with the water's paint,
+    the light in it and seven sounds, and its `clips` may have a moment for each (`sinks`, `surges`). **Going under**
+    takes 6 s for the piece alone and up to 9 s with a full area: the water turns and takes the others one by one, the
+    piece last, and the pool fills as each goes. **Coming up** takes 5 s and the piece is out within 2 s: a shadow
+    passes, it breaks out of a column of water, and the others are thrown out round it. What was turned down: a
+    scene for each that goes (a full area would take a minute); waiting for the move's last selection before any of it
+    begins (a player who chooses one at a time would see nothing for as long as they think); and clearing the area as
+    an awakening does, since who stays there is what the move decided. It works on land as on water, for the area is
+    flooded and drained; it is told apart from an awakening by being the move's and no piece's first coming; and its
+    stage is set or not by the same option.

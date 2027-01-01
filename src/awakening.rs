@@ -46,7 +46,8 @@ impl Plugin for AwakeningPlugin {
             .unwrap_or_default();
         app.insert_resource(Atmospheric(kept.0.unwrap_or(true)))
             .init_resource::<Awakening>()
-            .add_systems(Update, pass);
+            // After what the board began, or said goes on.
+            .add_systems(Update, pass.after(crate::board::Laid));
     }
 }
 
@@ -133,6 +134,20 @@ impl Awakening {
         self.stage.is_some_and(|s| s.seq == moves)
     }
 
+    /// The scene staged at `was` goes on though the table has gone on to `now`: that is of the same move.
+    pub fn goes_on(&mut self, was: u64, now: u64) {
+        if let Some(stage) = self.stage.as_mut().filter(|s| s.seq == was) {
+            stage.seq = now;
+        }
+    }
+
+    /// It is to be looked at for so long after all, and is gone after so long: more of its move has come.
+    pub fn lasts(&mut self, seq: u64, (plays, ends): (f32, f32)) {
+        if let Some(stage) = self.stage.as_mut().filter(|s| s.seq == seq) {
+            (stage.lights, stage.ends) = (LEAD + plays, LEAD + ends);
+        }
+    }
+
     /// How the map is seen for it.
     pub fn view(&self) -> Option<View> {
         self.stage.and_then(|s| s.view)
@@ -209,6 +224,20 @@ impl Director<'_, '_> {
     /// The polygons of an area, where the board draws one.
     pub fn area(&self, cell: &str) -> Option<&Vec<Vec<Vec2>>> {
         self.outlines.single().ok()?.0.get(cell)
+    }
+
+    /// What is staged at `was` goes on at `now`, the table still showing the same move ([`Awakening::goes_on`]);
+    /// and lasts so long after all ([`Awakening::lasts`]).
+    pub fn goes_on(&mut self, was: u64, now: u64) {
+        if let Some(awakening) = &mut self.awakening {
+            awakening.goes_on(was, now);
+        }
+    }
+
+    pub fn lasts(&mut self, seq: u64, lasts: (f32, f32)) {
+        if let Some(awakening) = &mut self.awakening {
+            awakening.lasts(seq, lasts);
+        }
     }
 
     /// Where a piece that reaches so far is on its stage, in the area `cell` that holds `foot`: about the

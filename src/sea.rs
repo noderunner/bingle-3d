@@ -59,8 +59,9 @@ use bevy::shader::ShaderRef;
 
 use crate::air::{AirMaterial, Airs};
 use crate::appearance::{
-    AbyssLook, BlizzardLook, BreachLook, GatewayLook, GenesisLook, IceboundLook, MasqueLook,
-    MireLook, MoonlitLook, NovaLook, PyramidLook, ScourgeLook, SeaLook, SlumberLook, UmbraLook,
+    AbyssLook, BlizzardLook, BreachLook, DepthsLook, GatewayLook, GenesisLook, IceboundLook,
+    MasqueLook, MireLook, MoonlitLook, NovaLook, PyramidLook, ScourgeLook, SeaLook, SlumberLook,
+    UmbraLook,
 };
 use crate::awakening::{Awakening, Staged};
 use crate::board::{BoardFloor, PieceAt};
@@ -76,8 +77,8 @@ use crate::rite::Rite;
 use crate::scene::Weather;
 use crate::sounds::{Hush, Own};
 use crate::{
-    abyss, blizzard, breach, gateway, genesis, icebound, masque, mire, moonlit, nova, pyramid, rig,
-    scourge, slumber, umbra,
+    abyss, blizzard, breach, depths, gateway, genesis, icebound, masque, mire, moonlit, nova,
+    pyramid, rig, scourge, slumber, umbra,
 };
 
 /// Where the shaders are loaded from: compiled in, as every file the scene uses is.
@@ -266,8 +267,9 @@ fn strikes(secs: f32) -> Option<(usize, f32)> {
 /// (`mire.rs`), a masque (`masque.rs`), an abyss (`abyss.rs`), a pyramid of light (`pyramid.rs`), a
 /// gateway (`gateway.rs`), the heap of stone it slept under (`slumber.rs`), the first slime (`genesis.rs`), the
 /// light of the moon it comes down with (`moonlit.rs`) or a star (`nova.rs`); or, of a piece that was there before, the ground it
-/// breaks up through where it goes (`breach.rs`), which `Element::of` gives none; or of no piece at all, an area
-/// that a seat scourges (`scourge.rs`).
+/// breaks up through where it goes (`breach.rs`), or the water it takes others down into and comes up out of
+/// (`depths.rs`), which `Element::of` gives none; or of no piece at all, an area that a seat scourges
+/// (`scourge.rs`).
 #[derive(Debug, Clone)]
 pub enum Element {
     Sea(SeaLook),
@@ -284,6 +286,7 @@ pub enum Element {
     Moonlit(MoonlitLook),
     Nova(NovaLook),
     Breach(BreachLook, breach::Act),
+    Depths(DepthsLook, depths::Act),
     Scourge(ScourgeLook, scourge::Wrath),
 }
 
@@ -305,6 +308,7 @@ impl Element {
             Element::Moonlit(_) => (moonlit::RISE_AT, moonlit::RISE),
             Element::Nova(look) => (look.act.times().rise_at, look.act.times().rise),
             Element::Breach(_, act) => (act.times().bursts, act.times().raise),
+            Element::Depths(_, act) => (act.times().starts, act.times().takes),
             // Nothing is raised by it: this is when the tear is ripped open.
             Element::Scourge(..) => scourge::OPENS,
         }
@@ -334,6 +338,10 @@ impl Element {
                 let when = act.times();
                 (when.mends, when.holds, when.length)
             }
+            Element::Depths(_, act) => {
+                let when = act.times();
+                (when.goes, when.holds, when.length)
+            }
             Element::Scourge(..) => (scourge::SEVERS, scourge::HOLDS, scourge::LENGTH),
         }
     }
@@ -356,6 +364,7 @@ impl Element {
             Element::Moonlit(_) => moonlit::PLAYS,
             Element::Nova(look) => look.act.times().plays,
             Element::Breach(_, act) => act.times().plays,
+            Element::Depths(_, act) => act.times().plays,
             Element::Scourge(..) => scourge::PLAYS,
         };
         (plays, self.passes().2)
@@ -487,6 +496,7 @@ impl Element {
                 (scourge::STRIKES, look.sounds.burns.as_ref()),
                 (scourge::SEVERS, look.sounds.shuts.as_ref()),
             ],
+            Element::Depths(look, act) => act.sounds(look),
             Element::Breach(look, act) => {
                 let (s, when) = (&look.sounds, act.times());
                 match act {
@@ -691,6 +701,9 @@ impl Rising {
             // From farther off for small ones, of which several may come at once.
             Element::Breach(_, breach::Act::Springs) => (0.55, 5.6, 9.5, 0.10, 0.42),
             Element::Breach(..) => (0.52, 2.9, 5.2, 0.06, 0.40),
+            // From above enough to see the water turn, and those that are dragged round it.
+            Element::Depths(_, depths::Act::Sinks(_)) => (0.34, 3.5, 5.6, 0.06, 0.52),
+            Element::Depths(_, depths::Act::Surges) => (0.50, 3.4, 5.6, 0.06, 0.34),
             // From far enough off for the tear, and from above enough to see what is drawn on the ground.
             Element::Scourge(..) => (0.88, 4.9, 6.5, 0.10, 0.36),
         };
@@ -961,7 +974,7 @@ const MOST_GRID: u32 = 140;
 /// The water's grid over a polygon (x, z from the piece's middle), facing up: its first texture
 /// coordinates where each point is, its second where that is on the polygon's field. Squares
 /// wholly outside the polygon are left out.
-fn grid(field: &crate::ice::Field) -> Mesh {
+pub fn grid(field: &crate::ice::Field) -> Mesh {
     let span = Vec2::new(field.size[0] as f32, field.size[1] as f32) * field.texel;
     let step = GRID.max(span.max_element() / MOST_GRID as f32);
     let across = [
@@ -1492,7 +1505,8 @@ fn pass(
             Element::Genesis(_) => Some(genesis::Dawn::at(rising.secs, rising.cut).dark),
             Element::Moonlit(_) => Some(moonlit::Night::at(rising.secs, rising.cut).dark),
             Element::Nova(ref look) => Some(nova::Now::at(look.act, rising.secs, rising.cut).dark),
-            Element::Breach(..) => Some(0.0),
+            // The stage's light alone, if one is set for it.
+            Element::Breach(..) | Element::Depths(..) => Some(0.0),
             Element::Scourge(..) => Some(1.15 * scourge::Now::at(rising.secs, rising.cut).dark),
         };
         if let Some(dark) = dark {
@@ -1633,6 +1647,9 @@ fn rehearse(mut commands: Commands, stage: Stage) {
         scenes.extend(Element::of(piece));
         let breaks_up = piece.breach.clone();
         scenes.extend(breaks_up.map(|b| Element::Breach(b, breach::Act::Takes)));
+        // All that is drawn as one goes under is as it comes up.
+        let depths = piece.depths.clone();
+        scenes.extend(depths.map(|d| Element::Depths(d, depths::Act::Surges)));
         // They differ in their paint alone.
         if let Some(spring) = piece.spring.as_ref().filter(|_| !springs) {
             springs = true;

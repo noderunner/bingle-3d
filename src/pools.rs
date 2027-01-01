@@ -193,6 +193,20 @@ pub fn held(look: &PoolLook, position: &crate::net::api::Position, seat: u32) ->
         .collect()
 }
 
+/// Of those that stand in a pool by the game's word, the ones that are there: not `afloat`, who are still
+/// seen going under (`depths.rs`).
+pub fn without(holds: Vec<Held>, afloat: &[crate::net::api::PieceOnBoard]) -> Vec<Held> {
+    let mut still: Vec<_> = afloat.iter().collect();
+    let mut holds = holds;
+    holds.retain(|held| {
+        let its = still
+            .iter()
+            .position(|p| p.piece == held.piece && p.color == held.color);
+        its.map(|i| still.swap_remove(i)).is_none()
+    });
+    holds
+}
+
 /// Where pieces each `reach` across at their full size stand in an oval `room` across and deep,
 /// and how large they are against that: at their full size while they fit, else as large as
 /// lets all of them in, all alike. The largest first, towards the back (away from the seat, -y),
@@ -429,6 +443,26 @@ mod tests {
         assert!((0.3..1.0).contains(&by), "{by}");
         stands(&reach, room, by, &at);
         assert_eq!(gather(&[], room), (1.0, vec![]));
+    }
+
+    /// Who is still seen going under is not in the pool yet: as many of a kind as there are.
+    #[test]
+    fn who_is_still_over_the_water_does_not_stand_in_the_pool() {
+        let held = |piece: &str| Held {
+            piece: piece.into(),
+            color: "green".into(),
+        };
+        let afloat = |piece: &str| crate::net::api::PieceOnBoard {
+            piece: piece.into(),
+            color: "green".into(),
+        };
+        let all = || vec![held("whale"), held("fish"), held("fish")];
+        assert_eq!(without(all(), &[]), all());
+        assert_eq!(
+            without(all(), &[afloat("fish"), afloat("whale")]),
+            [held("fish")]
+        );
+        assert!(without(vec![], &[afloat("fish")]).is_empty());
     }
 
     #[test]

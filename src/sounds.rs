@@ -404,7 +404,7 @@ struct Loaded(HashMap<String, Handle<AudioSource>>);
 
 fn listen(
     watch: Res<WatchStatus>,
-    appearances: Res<Appearances>,
+    (appearances, graphics): (Res<Appearances>, Option<Res<crate::graphics::Graphics>>),
     mut before: Local<(Moment, Standing, Shown)>,
     mut cues_out: MessageWriter<Cue>,
 ) {
@@ -432,12 +432,18 @@ fn listen(
             look.and_then(|l| l.captives.as_ref()),
         ),
     );
+    // Taken under, they are heard as they go.
+    let played = (watch.table.as_ref()).and_then(|t| t.played.as_ref());
+    let under = !graphics.is_some_and(|g| g.still_pieces)
+        && look
+            .zip(played)
+            .is_some_and(|(look, (_, played))| crate::board::takes_under(look, played));
     for cue in cues(&before.0, &now.0) {
         cues_out.write(cue);
     }
     if captured(&before.2, &now.2) {
         cues_out.write(Cue::Capture);
-    } else if taken(&before.2, &now.2) {
+    } else if taken(&before.2, &now.2) && !under {
         cues_out.write(Cue::Taken);
     }
     if went(&before.2, &now.2) {

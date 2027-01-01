@@ -49,6 +49,7 @@ mod crowd;
 mod cursor;
 mod daze;
 mod deal;
+mod depths;
 mod direct_messages;
 mod display;
 mod downloads;
@@ -558,6 +559,7 @@ fn main() -> AppExit {
                         nova::NovaPlugin,
                     ),
                     (breach::BreachPlugin, breach::BreachSystems),
+                    (depths::DepthsPlugin, depths::DepthsSystems),
                     (
                         daze::DazePlugin,
                         verdict::VerdictPlugin,

@@ -10,7 +10,9 @@ use std::time::Instant;
 
 use crate::clock::Timing;
 use crate::moves::{self, MoveRecord, Since};
-use crate::net::api::{BotInfo, Event, Game, GameInfo, GameSeat, GameState, Played, Position};
+use crate::net::api::{
+    BotInfo, Event, Game, GameInfo, GameSeat, GameState, PieceOnBoard, Played, Position,
+};
 use crate::net::session::{Factions, Opened};
 use crate::stages::{Stage, Staged};
 
@@ -50,6 +52,9 @@ pub struct Table {
     /// What the last selection did, as its event said, and its `seq`; none when the table was
     /// read rather than told (opened, reloaded, or changed otherwise than by a move).
     pub played: Option<(u64, Played)>,
+    /// The selections of the move shown last, as far as it has been told, in order: for a scene that is of
+    /// several of them (`depths.rs`), of which the table may be told in one frame. Empty where `played` is none.
+    pub move_told: Vec<Told>,
     /// The time each seat has, in a timed game: the server's latest, which a move held back to
     /// be shown (`pace.rs`) does not wait for.
     pub timing: Option<Timing>,
@@ -81,6 +86,17 @@ pub struct Table {
     pub(crate) staged: Option<Staged>,
     /// Which of its stages was shown last: as many as it has once the position itself is.
     pub(crate) stage: usize,
+}
+
+/// What stands at each position.
+pub type Cells = BTreeMap<String, Vec<PieceOnBoard>>;
+
+/// A selection of the move shown last: its event's `seq`, what it did, and what stood where before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Told {
+    pub seq: u64,
+    pub played: Played,
+    pub before: Cells,
 }
 
 /// What the table was last told by: the selection, by its event's `seq`, and which of its stages
@@ -165,6 +181,7 @@ impl Table {
             state: opened.state,
             last_move: None,
             played: None,
+            move_told: Vec::new(),
             bots: opened.bots,
             factions: opened.factions,
             seq: None,
@@ -200,6 +217,7 @@ impl Table {
         };
         self.last_move = None;
         self.played = None;
+        self.move_told.clear();
     }
 
     /// What the table was last told by, if it was told rather than read.
@@ -209,6 +227,12 @@ impl Table {
             seq: *seq,
             stage: self.stage,
         })
+    }
+
+    /// What stands where after the `nth` selection told: of a move shown again, after all of it.
+    pub fn after_told(&self, nth: usize) -> &Cells {
+        let next = self.move_told.get(nth + 1).filter(|t| t.seq != REPLAYED);
+        next.map_or(&self.state.state.cells, |t| &t.before)
     }
 
     /// The stages of the last selection, while they are shown.
@@ -317,15 +341,25 @@ impl Table {
                 self.note_move(*by, *made_for, *impulse, played);
                 self.arrived(*seq, state);
                 self.last_move = arrived(&self.state, state);
-                self.played = Some((
-                    *seq,
-                    Played {
-                        seat: *by,
-                        impulse: *impulse,
-                        made_for: *made_for,
-                        ..played.clone()
-                    },
-                ));
+                let did = Played {
+                    seat: *by,
+                    impulse: *impulse,
+                    made_for: *made_for,
+                    ..played.clone()
+                };
+                if self
+                    .move_told
+                    .last()
+                    .is_some_and(|t| t.played.impulse != *impulse)
+                {
+                    self.move_told.clear();
+                }
+                self.move_told.push(Told {
+                    seq: *seq,
+                    played: did.clone(),
+                    before: self.state.state.cells.clone(),
+                });
+                self.played = Some((*seq, did));
                 self.stage = 0;
                 self.staged = Staged::of(state);
                 self.state = match &self.staged {
@@ -382,6 +416,7 @@ impl Table {
                 // An undo or a new seat: the last move is no longer certain.
                 self.last_move = None;
                 self.played = None;
+                self.move_told.clear();
                 Step::Changed
             }
             Event::Chat(_) | Event::Other(_) => Step::Unchanged,
@@ -444,6 +479,7 @@ impl Table {
         self.state = state;
         self.last_move = None;
         self.played = None;
+        self.move_told.clear();
         true
     }
 
@@ -649,6 +685,27 @@ impl Table {
         })
     }
 
+    /// The selections of the move `ply`, which was played where this stood. What each of them led to is not
+    /// known: all but the last are taken to have changed nothing.
+    fn told_of(&self, ply: u64, before: &Cells) -> Vec<Told> {
+        let list = self.moves.iter().flatten();
+        let parts = list.filter(|m| m.ply == ply).flat_map(|m| &m.parts);
+        let told = parts.map(|part| Told {
+            seq: REPLAYED,
+            played: Played {
+                action: part.action.clone(),
+                piece: part.piece.clone(),
+                color: part.color.clone(),
+                from: part.from.clone(),
+                to: part.to.clone(),
+                impulse: ply,
+                ..Default::default()
+            },
+            before: before.clone(),
+        });
+        told.collect()
+    }
+
     /// Frame `k` is shown: the position read for it (with the game's own end, if it ended), and
     /// the marks of the first `k` moves since.
     pub fn show_frame(&mut self, k: usize, mut frame: GameState) {
@@ -664,7 +721,8 @@ impl Table {
         frame.clock = again.live.clock.clone();
         frame.impulse_deadline = again.live.impulse_deadline.clone();
         let replay = again.replay.filter(|_| k == 1);
-        self.state = frame;
+        let was = std::mem::replace(&mut self.state, frame);
+        self.move_told = replay.map_or_else(Vec::new, |ply| self.told_of(ply, &was.state.cells));
         self.last_move = None;
         // Numbered as no event is, so that whatever asks takes it for one it has not seen.
         self.played = replay
@@ -782,6 +840,7 @@ impl Table {
             // After a move shown again alone the game stands as if it had just been read: its
             // own last move is not told twice.
             self.played = again.played.filter(|_| again.replay.is_none());
+            self.move_told.clear();
         }
         true
     }
@@ -1718,6 +1777,43 @@ pub(crate) mod tests {
         assert!(t.end_again());
         assert_eq!((&t.state, &t.played), (&live.state, &None));
         assert_eq!(t.replaying(), None);
+    }
+
+    /// A move of several selections is told of whole, each with what stood where before it: also where all of
+    /// them come before anything is shown.
+    #[test]
+    fn a_table_knows_each_selection_of_the_move_shown_and_what_stood_before_it() {
+        let tell = |t: &mut Table, seq: u64, impulse: u64, action: &str, cells: &[(&str, &str)]| {
+            t.apply(&Event::Move {
+                seq,
+                by: None,
+                impulse,
+                made_for: false,
+                played: Played {
+                    action: action.into(),
+                    ..Default::default()
+                },
+                state: state(impulse, cells),
+            });
+        };
+        let said = |t: &Table| -> Vec<(u64, String)> {
+            let its = t.move_told.iter();
+            its.map(|m| (m.seq, m.played.action.clone())).collect()
+        };
+        let mut t = council(3, &[]);
+        let (one, two) = (&[("a1", "red")][..], &[("b1", "red")][..]);
+        tell(&mut t, 4, 4, "wait", one);
+        tell(&mut t, 5, 5, "sink", two);
+        tell(&mut t, 6, 5, "bring", &[]);
+        assert_eq!(said(&t), [(5, "sink".into()), (6, "bring".into())]);
+        assert!(t.move_told[0].before.contains_key("a1"));
+        assert_eq!(*t.after_told(0), t.move_told[1].before);
+        assert!(t.after_told(0).contains_key("b1") && t.after_told(1).is_empty());
+        // Another move is told of alone, and one read is not told of.
+        tell(&mut t, 7, 6, "wait", one);
+        assert_eq!(said(&t), [(7, "wait".into())]);
+        t.reloaded(state(9, one));
+        assert!(said(&t).is_empty());
     }
 
     #[test]
