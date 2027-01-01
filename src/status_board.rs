@@ -413,10 +413,23 @@ impl Plaque {
         self.values.iter().filter(|v| v.shows == Shows::Number)
     }
 
-    /// How many digits each of them has (a sign counted as one): what the line is spaced by.
-    fn digits(&self) -> Vec<usize> {
-        self.numbers().map(|v| v.value.to_string().len()).collect()
+    /// What each of them takes of the line: what it is spaced by.
+    fn taken(&self) -> Vec<Taken> {
+        self.numbers()
+            .map(|v| Taken {
+                digits: v.value.to_string().len(),
+                label: v.icon.is_none().then(|| v.label.chars().count()),
+            })
+            .collect()
     }
+}
+
+/// What a counter shown as a figure takes of its line: the digits it has (a sign counted as one), and
+/// the characters of its label where that stands for an icon the look does not name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Taken {
+    pub digits: usize,
+    pub label: Option<usize>,
 }
 
 /// One of a seat's counters on its plaque, as the view counts it.
@@ -1217,7 +1230,7 @@ impl Shape {
                             .iter()
                             .map(|v| (v.counter.clone(), v.shows, v.most))
                             .collect(),
-                        figures_spacing(&p.digits(), fit.compact),
+                        figures_spacing(&p.taken(), fit.compact),
                         p.portraits.iter().map(|p| p.piece.clone()).collect(),
                         p.details.len(),
                     )
@@ -2539,7 +2552,7 @@ fn plaque_node(
                         portraits(line, p, fit, icon, parts.ring.as_ref());
                     });
                 if p.numbers().next().is_some() {
-                    let spacing = figures_spacing(&p.digits(), fit.compact);
+                    let spacing = figures_spacing(&p.taken(), fit.compact);
                     // Where they are close, what room their figures leave goes between them.
                     // Nothing clips the line: what a figure gained or lost rises beside it.
                     let spread = if spacing.gap < VALUES_GAP {
@@ -2557,7 +2570,7 @@ fn plaque_node(
                         })
                         .with_children(|line| {
                             for v in p.numbers() {
-                                number(line, seat, v, (s, spacing), face, icon, shadow);
+                                number(line, seat, v, (s, spacing), (face, sans), icon, shadow);
                             }
                         });
                 }
@@ -2573,10 +2586,10 @@ fn plaque_node(
             })
             .with_children(|line| {
                 for v in p.values.iter().filter(|v| v.shows == Shows::Meter) {
-                    meter(line, p, v, look, (s, l.low), face, icon, shadow);
+                    meter(line, p, v, look, (s, l.low), (face, sans), icon, shadow);
                 }
                 for v in p.values.iter().filter(|v| v.shows == Shows::Slots) {
-                    slots(line, p, v, look, (s, l.low), icon);
+                    slots(line, p, v, look, (s, l.low), sans, icon);
                 }
             });
         }
@@ -2673,45 +2686,92 @@ pub fn beside_room(compact: bool) -> f32 {
 }
 
 /// How a line of figures is drawn to fit beside the medallion, at scale 1: how large each icon is,
-/// how far it is from its figure and one value from the next, and the figures' type.
+/// how far it is from its figure and one value from the next, and the figures' type; and the label that
+/// stands for an icon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spacing {
     pub icon: f32,
     pub icon_gap: f32,
     pub gap: f32,
     pub figure: f32,
+    pub label: LabelFit,
 }
 
-/// How a line of figures is spaced, each of so many digits (`digits`): the icons as tall as the line
-/// and the values well apart while they fit beside the medallion; closer, and then the icons smaller,
-/// down to seven tenths of the line, where they would not; and where that is not enough, all of it
-/// smaller, the figures too, so that the line never runs out of its plaque.
-pub fn figures_spacing(digits: &[usize], compact: bool) -> Spacing {
+/// How a label in an icon's place is written: in how many characters at most, and its type, at scale 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LabelFit {
+    pub chars: usize,
+    pub size: f32,
+}
+
+/// One with room enough.
+const LABEL_FULL: LabelFit = LabelFit {
+    chars: 12,
+    size: SMALL_TYPE,
+};
+
+/// How many of a label's characters are written where `chars` may be: one more than that is written
+/// whole, as an ellipsis is as wide as what it would stand for.
+fn label_kept(label: usize, chars: usize) -> usize {
+    if label <= chars + 1 { label } else { chars }
+}
+
+/// How wide a label of so many characters is, in `chars` at most, against its type's size: a little over
+/// its letters' mean width for the capital it begins with, and more for the ellipsis of one that is cut.
+fn label_ems(label: usize, chars: usize) -> f32 {
+    let kept = label_kept(label, chars);
+    let more = if label > kept { 0.45 } else { 0.1 };
+    kept as f32 * MEAN_WIDTH + more
+}
+
+/// The fewest characters a label is cut to.
+const LABEL_LEAST: usize = 4;
+
+/// How a line of figures is spaced, each taking so much: the icons as tall as the line and the values
+/// well apart while they fit beside the medallion; closer, and then the icons smaller, down to seven
+/// tenths of the line, where they would not; then the labels in icons' places cut shorter; and where
+/// that is not enough, all of it smaller, the figures too, so that the line never runs out of its plaque.
+pub fn figures_spacing(values: &[Taken], compact: bool) -> Spacing {
     let line = Lines::of(compact).figures;
     let room = beside_room(compact);
-    let n = digits.len() as f32;
+    let n = values.len() as f32;
     let gaps = (n - 1.0).max(0.0);
-    let figures = digits.iter().sum::<usize>() as f32 * FIGURE_TYPE * FIGURE_WIDTH;
-    let wide = |icon: f32, gap: f32| n * (icon + ICON_GAP) + figures + gaps * gap;
-    let spacing = |icon: f32, gap: f32, by: f32| Spacing {
+    let icons = values.iter().filter(|v| v.label.is_none()).count() as f32;
+    let figures =
+        values.iter().map(|v| v.digits).sum::<usize>() as f32 * FIGURE_TYPE * FIGURE_WIDTH;
+    let labels = |chars: usize| {
+        let ems = values
+            .iter()
+            .filter_map(|v| v.label)
+            .map(|l| label_ems(l, chars));
+        ems.sum::<f32>() * SMALL_TYPE
+    };
+    let wide = |icon: f32, gap: f32, chars: usize| {
+        icons * icon + labels(chars) + n * ICON_GAP + figures + gaps * gap
+    };
+    let spacing = |icon: f32, gap: f32, chars: usize, by: f32| Spacing {
         icon: icon * by,
         icon_gap: ICON_GAP * by,
         gap: gap * by,
         figure: FIGURE_TYPE * by,
+        label: LabelFit {
+            chars,
+            size: SMALL_TYPE * by,
+        },
     };
-    if wide(line, VALUES_GAP) <= room {
-        return spacing(line, VALUES_GAP, 1.0);
+    let full = LABEL_FULL.chars;
+    if wide(line, VALUES_GAP, full) <= room {
+        return spacing(line, VALUES_GAP, full, 1.0);
     }
-    let least = 0.7 * line;
-    let icon = (room - wide(0.0, VALUES_GAP_LEAST)) / n;
-    if icon >= least {
-        return spacing(icon.min(line), VALUES_GAP_LEAST, 1.0);
+    let (least, gap) = (0.7 * line, VALUES_GAP_LEAST);
+    for chars in (LABEL_LEAST..=full).rev() {
+        if wide(least, gap, chars) <= room {
+            let icon = (room - wide(0.0, gap, chars)) / icons.max(1.0);
+            return spacing(icon.min(line), gap, chars, 1.0);
+        }
     }
-    spacing(
-        least,
-        VALUES_GAP_LEAST,
-        room / wide(least, VALUES_GAP_LEAST),
-    )
+    let by = room / wide(least, gap, LABEL_LEAST);
+    spacing(least, gap, LABEL_LEAST, by)
 }
 
 /// How large the heading's words are at scale 1, followed by `globals` figures with their
@@ -2742,7 +2802,11 @@ pub fn heading_type(title: &str, globals: usize) -> f32 {
 /// A name cut short with an ellipsis where it would run past `room` in type this large (both
 /// at scale 1), going by the type's mean width; whole where it fits.
 pub fn shortened(name: &str, room: f32, size: f32) -> String {
-    let most = (room / (size * MEAN_WIDTH)).floor().max(2.0) as usize;
+    cut(name, (room / (size * MEAN_WIDTH)).floor().max(2.0) as usize)
+}
+
+/// A name in so many characters at most, the last an ellipsis where it has more.
+fn cut(name: &str, most: usize) -> String {
     if name.chars().count() <= most {
         return name.to_string();
     }
@@ -2878,13 +2942,16 @@ fn medallion_node(
     });
 }
 
+/// A typeface at a size for scale 1.
+type Typeface<'a> = &'a dyn Fn(f32) -> TextFont;
+
 /// A counter shown as its icon (or its label) and its figure.
 fn number(
     line: &mut ChildSpawnerCommands,
     seat: u32,
     v: &Value,
     (s, spacing): (f32, Spacing),
-    face: &dyn Fn(f32) -> TextFont,
+    (face, sans): (Typeface, Typeface),
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
     shadow: TextShadow,
 ) {
@@ -2897,7 +2964,7 @@ fn number(
         ..default()
     },))
         .with_children(|spot| {
-            icon_or_label(spot, v, s, spacing.icon, icon);
+            icon_or_label(spot, v, s, (spacing.icon, spacing.label), sans, icon);
             spot.spawn((
                 Figure {
                     seat,
@@ -2918,7 +2985,8 @@ fn icon_or_label(
     spot: &mut ChildSpawnerCommands,
     v: &Value,
     s: f32,
-    size: f32,
+    (size, label): (f32, LabelFit),
+    sans: Typeface,
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
 ) {
     match icon(&v.icon) {
@@ -2935,12 +3003,10 @@ fn icon_or_label(
             ));
         }
         None => {
+            let kept = label_kept(v.label.chars().count(), label.chars);
             spot.spawn((
-                Text::new(shortened(&v.label, 6.0 * SMALL_TYPE, SMALL_TYPE)),
-                TextFont {
-                    font_size: FontSize::Px(SMALL_TYPE * s),
-                    ..default()
-                },
+                Text::new(cut(&v.label, kept)),
+                sans(label.size),
                 TextColor(QUIET),
                 TextLayout::no_wrap(),
                 Pickable::IGNORE,
@@ -2957,7 +3023,7 @@ fn meter(
     v: &Value,
     look: &StatusLook,
     (s, size): (f32, f32),
-    face: &dyn Fn(f32) -> TextFont,
+    (face, sans): (Typeface, Typeface),
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
     shadow: TextShadow,
 ) {
@@ -2980,7 +3046,7 @@ fn meter(
         ..default()
     },))
         .with_children(|spot| {
-            icon_or_label(spot, v, s, size, icon);
+            icon_or_label(spot, v, s, (size, LABEL_FULL), sans, icon);
             let inset = if trough.is_some() {
                 BAR_IN_PICTURE
             } else {
@@ -3094,6 +3160,7 @@ fn slots(
     v: &Value,
     look: &StatusLook,
     (s, size): (f32, f32),
+    sans: Typeface,
     icon: &dyn Fn(&Option<String>) -> Option<Handle<Image>>,
 ) {
     let most = v.most.unwrap_or(0).min(MOST_SLOTS);
@@ -3107,7 +3174,7 @@ fn slots(
         ..default()
     },))
         .with_children(|spot| {
-            icon_or_label(spot, v, s, size, icon);
+            icon_or_label(spot, v, s, (size, LABEL_FULL), sans, icon);
             spot.spawn(Node {
                 width: px(2.0 * s),
                 ..default()
@@ -4325,6 +4392,21 @@ mod tests {
             .expect("the figure")
     }
 
+    /// Every word on the board is in one of the interface's own faces, a label in an icon's place too:
+    /// Bevy's own is wider than a line is measured for, and has no ellipsis.
+    #[test]
+    fn no_word_on_the_board_is_in_bevys_own_face() {
+        let mut app = board_app(LOOK);
+        app.update();
+        let bevys = TextFont::default().font;
+        let mut words = app.world_mut().query::<(&Text, &TextFont)>();
+        let all: Vec<_> = words.iter(app.world()).collect();
+        assert!(all.iter().any(|(t, _)| t.0 == "Score"), "a label is drawn");
+        for (text, font) in all {
+            assert!(font.font != bevys, "{:?}", text.0);
+        }
+    }
+
     /// The board shows for a game whose look has one, and a change of a value is drawn where
     /// it is, popping, with what it gained rising off it; without one nothing shows.
     #[test]
@@ -4716,11 +4798,12 @@ mod tests {
     /// their size for six with one digit each but one, and are smaller only past that.
     #[test]
     fn values_close_up_to_fit_beside_the_medallion() {
-        let wide = |digits: &[usize], s: Spacing| {
-            let figures = digits.iter().sum::<usize>() as f32 * s.figure * FIGURE_WIDTH;
-            digits.len() as f32 * (s.icon + s.icon_gap)
-                + figures
-                + digits.len().saturating_sub(1) as f32 * s.gap
+        let icons = |digits: &[usize]| -> Vec<Taken> {
+            let of = |&digits| Taken {
+                digits,
+                label: None,
+            };
+            digits.iter().map(of).collect()
         };
         for compact in [false, true] {
             let line = Lines::of(compact).figures;
@@ -4729,9 +4812,10 @@ mod tests {
                 icon_gap: ICON_GAP,
                 gap: VALUES_GAP,
                 figure: FIGURE_TYPE,
+                label: LABEL_FULL,
             };
             for few in [&[][..], &[2], &[2, 2, 2], &[1, 1, 1, 1]] {
-                assert_eq!(figures_spacing(few, compact), as_large, "{few:?}");
+                assert_eq!(figures_spacing(&icons(few), compact), as_large, "{few:?}");
             }
             for many in [
                 &[2, 2, 2, 2][..],
@@ -4740,19 +4824,64 @@ mod tests {
                 &[2, 2, 2, 2, 2, 2],
                 &[3, 2, 2, 2, 2, 2, 2, 2, 2],
             ] {
-                let s = figures_spacing(many, compact);
+                let s = figures_spacing(&icons(many), compact);
                 assert!(s.icon <= line && s.figure <= FIGURE_TYPE, "{many:?}: {s:?}");
                 assert!(
-                    wide(many, s) <= beside_room(compact) + 0.01,
+                    line_width(&icons(many), s) <= beside_room(compact) + 0.01,
                     "{many:?}: {s:?}"
                 );
             }
-            let six = figures_spacing(&[2, 1, 1, 1, 1, 1], compact);
+            let six = figures_spacing(&icons(&[2, 1, 1, 1, 1, 1]), compact);
             assert_eq!((six.figure, six.gap), (FIGURE_TYPE, VALUES_GAP_LEAST));
             assert!(six.icon >= 0.7 * line, "{six:?}");
-            let more = figures_spacing(&[2; 6], compact);
+            let more = figures_spacing(&icons(&[2; 6]), compact);
             assert!(more.figure >= 0.8 * FIGURE_TYPE, "{more:?}");
         }
+    }
+
+    /// How wide a line of figures comes to, at scale 1, going by its type's mean widths.
+    fn line_width(values: &[Taken], s: Spacing) -> f32 {
+        let marks: f32 = values
+            .iter()
+            .map(|v| match v.label {
+                Some(l) => label_ems(l, s.label.chars) * s.label.size,
+                None => s.icon,
+            })
+            .sum();
+        let digits: usize = values.iter().map(|v| v.digits).sum();
+        let gaps = values.len().saturating_sub(1) as f32 * s.gap;
+        marks + values.len() as f32 * s.icon_gap + digits as f32 * s.figure * FIGURE_WIDTH + gaps
+    }
+
+    /// A label in an icon's place takes its own width of the line: whole while there is room, then cut
+    /// shorter, and smaller with all the rest only where the shortest do not fit either.
+    #[test]
+    fn labels_in_the_place_of_icons_fit_beside_the_medallion_too() {
+        let of = |label: Option<usize>| Taken { digits: 2, label };
+        for compact in [false, true] {
+            let fits = |values: &[Taken]| {
+                let s = figures_spacing(values, compact);
+                let wide = line_width(values, s);
+                assert!(wide <= beside_room(compact) + 0.01, "{values:?}: {s:?}");
+                s
+            };
+            assert_eq!(fits(&[of(Some(5)); 2]).label, LABEL_FULL);
+            let three = fits(&[of(Some(10)); 3]);
+            assert!(three.label.chars < 10, "cut: {three:?}");
+            assert!(three.label.chars >= LABEL_LEAST);
+            assert_eq!((three.figure, three.label.size), (FIGURE_TYPE, SMALL_TYPE));
+            // Beside an icon, which gives way first.
+            let mixed = fits(&[of(None), of(Some(10)), of(Some(10)), of(None)]);
+            assert!(mixed.icon < Lines::of(compact).figures, "{mixed:?}");
+            let crowd = fits(&[of(Some(12)); 7]);
+            assert_eq!(crowd.label.chars, LABEL_LEAST);
+            assert!(crowd.label.size < SMALL_TYPE && crowd.figure < FIGURE_TYPE);
+        }
+        // What is written is what was measured, whole where a cut would save nothing.
+        assert_eq!((label_kept(5, 4), label_kept(6, 4)), (5, 4));
+        assert!(label_ems(6, 4) < label_ems(6, 6));
+        assert_eq!(cut("Provisions", 7), "Provis\u{2026}");
+        assert_eq!(cut("Provisions", 10), "Provisions");
     }
 
     /// A line of many figures is spaced again as one of them has a digit more, and that one still
