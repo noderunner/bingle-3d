@@ -1688,6 +1688,18 @@ A game's own rules and its players' words keep their terms.
   `src/webs/webs.wesl` draws them on one sheet over the area's top (its `crown`, where it stands high), under
   the names and marks as ice is, and round the ball where the area hangs as a globe (`cap`). A thread is never
   thinner than a pixel, only fainter. `hubs`, `spun` and `cap` have no Bevy systems in them.
+- `src/strike.rs`: an area that burns away (`[board.areas.pit]`, `pit.rs`) struck from above first, by a short thick
+  beam of charged lava, and a burst where it lands, for a look with `[board.areas.pit.strike]` (format 111). It is
+  no element of `Rising`. **The table waits for it**: as a stage of a move is over whose next has the pit's badge
+  somewhere new, `stages::run` asks `Strikes::holds`, which keeps the stage before until the beam is down (`LANDS`),
+  so what stands there stands until it is hit, and all that follows (the pieces gone, the pit, its sound) is the next
+  stage's own, as it is without a strike. Where there is nothing to wait for (no stage before, a player who will not
+  wait) the beam is falling as the pit opens (`ABOUT_TO_FALL`). Not over an area that hangs as a globe, nor while the
+  pieces are kept still. `Now::at` says how strong each part is at a moment, `burns` which areas are struck, `large`
+  how large it is in an area; none has Bevy systems in it. Three shaders told of one uniform (`Blow`):
+  `src/strike/beam.wesl` the beam, a tube bent in its vertex shader that writes the depth buffer; `blast.wesl` the
+  fire and smoke of the burst, found along each line of sight through a ball; `motes.wesl` glows, arcs, sparks, gobs
+  and embers. Nothing in it flashes (tested).
 - `src/relief.rs`: a picture board's areas at heights of their own (`[board.areas.relief]`, format 86):
   each is a block standing on the picture (`board::raise_areas`), its top (`skin`) dressed in what the
   picture and each layer over it have there (`dressed`), a lip round it for the picture's line to run

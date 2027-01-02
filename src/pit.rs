@@ -406,7 +406,7 @@ fn rehearse(
 
 /// The point of an area furthest from its outline (x, z), where its pit opens: of several as far,
 /// as along the middle of a long one, the nearest to the middle of them all.
-fn middle(field: &Field) -> Vec2 {
+pub(crate) fn middle(field: &Field) -> Vec2 {
     let most = field.texels.iter().copied().max().unwrap_or(0);
     let deepest: Vec<Vec2> = (0..field.texels.len() as u32)
         .filter(|i| field.texels[*i as usize] == most)

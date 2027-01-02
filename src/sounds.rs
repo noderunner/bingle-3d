@@ -512,6 +512,7 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
     let areas = look.and_then(|l| l.board.areas());
     let ice = areas.and_then(|a| a.ice.as_ref());
     let pit = areas.and_then(|a| a.pit.as_ref());
+    let strike = pit.and_then(|p| p.strike.as_ref());
     Cue::ALL
         .iter()
         .map(|cue| cue.file(look.map(|l| &l.sounds)))
@@ -525,6 +526,11 @@ fn files_of<'a>(watch: &WatchStatus, appearances: &'a Appearances) -> Vec<&'a st
         .chain(abysses.flat_map(|s| s.sounds.files().map(String::as_str)))
         .chain(ice.and_then(|i| i.sound.as_deref()))
         .chain(pit.and_then(|p| p.sound.as_deref()))
+        .chain(
+            strike
+                .into_iter()
+                .flat_map(|s| s.sounds.files().map(String::as_str)),
+        )
         .chain(pieces.flat_map(|p| p.sounds.values().map(String::as_str)))
         .chain(flag.and_then(|f| f.sound.as_deref()))
         .collect()
@@ -795,13 +801,15 @@ mod tests {
         assert!(loudness(Cue::Point) < loudness(Cue::Choose));
     }
 
-    /// Every sound a look names is loaded before it is wanted: its ice's and its pits' too.
+    /// Every sound a look names is loaded before it is wanted: its ice's, its pits' and what strikes there too.
     #[test]
     fn a_look_s_own_sounds_are_all_loaded() {
         let made_up = crate::areas::MADE_UP.replace(
             "[board.areas.at.hook]",
             "[board.areas.ice]\nbadge = \"frozen\"\nsound = \"sounds/ice.ogg\"\n\n\
-             [board.areas.pit]\nbadge = \"burnt\"\nsound = \"sounds/pit.ogg\"\n\n[board.areas.at.hook]",
+             [board.areas.pit]\nbadge = \"burnt\"\nsound = \"sounds/pit.ogg\"\n\
+             strike = { sounds = { gathers = \"sounds/hum.ogg\", falls = \"sounds/bolt.ogg\" } }\n\n\
+             [board.areas.at.hook]",
         );
         let mut look = crate::appearance::Appearance::parse(&format!(
             "{made_up}\n[pieces.p]\nmodel = \"models/ring.glb\"\n\
@@ -816,7 +824,7 @@ mod tests {
             .filter(|f| f.ends_with(".ogg"))
             .map(|f| f.to_string())
             .collect();
-        assert_eq!(own.len(), 3, "{own:?}");
+        assert_eq!(own.len(), 5, "{own:?}");
         let looks = Appearances(vec![look]);
         let loaded = files_of(&watch, &looks);
         for file in &own {

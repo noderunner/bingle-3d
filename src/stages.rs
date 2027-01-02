@@ -296,6 +296,7 @@ pub fn falls(table: &Table, show: &Show, now: f64) -> bool {
 }
 
 /// Shows the table's stages one after another, each for its time.
+#[allow(clippy::too_many_arguments)]
 fn run(
     time: Res<Time>,
     mut watch: ResMut<WatchStatus>,
@@ -303,6 +304,7 @@ fn run(
     mut paced: Option<ResMut<Paced>>,
     pace: Option<Res<MovePace>>,
     moment: Option<Res<Moment>>,
+    mut strikes: Option<ResMut<crate::strike::Strikes>>,
     scenes: Query<(&crate::sea::Rising, Option<&crate::breach::Struck>)>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -352,6 +354,14 @@ fn run(
         && !staged.goes_on()
         && let Some(paced) = &paced
         && (!paced.confirmed() || paced.held() && !hurried)
+    {
+        return;
+    }
+    // An area that burns away in the next is struck from above first, with this one still shown
+    // (`strike.rs`).
+    if !hurried
+        && let Some(strikes) = &mut strikes
+        && strikes.holds((id, tick), &table.state.state, || staged.next(), now)
     {
         return;
     }

@@ -16904,6 +16904,167 @@ wood = "contrast"
             assert!(pits(&mut map).is_empty() && lamps(&mut map).is_empty());
         }
 
+        /// A made-up map whose hook burns away in the last of a move's two stages, a stone standing there
+        /// until then, with what strikes it (`strike.rs`); the first is being shown.
+        fn a_hook_that_is_struck(still_pieces: bool) -> App {
+            let mut map = app();
+            crate::pit::draw_in_test(&mut map);
+            map.add_plugins((crate::stages::StagesPlugin, crate::strike::StrikeSystems))
+                .insert_resource(crate::graphics::Graphics {
+                    still_pieces,
+                    ..default()
+                })
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                    std::time::Duration::from_millis(50),
+                ));
+            let text = areas::MADE_UP.replace(
+                "[board.areas.at.hook]",
+                "[board.areas.pit]\nbadge = \"burnt\"\nsound = \"sounds/thump.ogg\"\n\n\
+                 [board.areas.pit.strike]\n\
+                 sounds = { gathers = \"sounds/tick.ogg\", falls = \"sounds/cheer.ogg\" }\n\n\
+                 [board.areas.at.hook]",
+            );
+            let look = Appearance::parse(&text).unwrap();
+            assert!(look.problems().is_empty(), "{:?}", look.problems());
+            map.insert_resource(Appearances(vec![look]));
+            let red: &[(&str, &str)] = &[("stone", "red")];
+            let table = map_table(&["hook", "isles"], &[("hook", red), ("isles", red)]);
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..3 {
+                map.update();
+            }
+            let mut end = stacks(2, &[("hook", &[]), ("isles", red)]);
+            let stood = serde_json::json!([{"piece": "stone", "color": "red"}]);
+            end.state.ext = serde_json::json!({"view": {"badges": {"hook": ["burnt"]}, "stages": [
+                {"at": ["hook"], "cells": {"hook": stood}, "view": {"badges": {"hook": []}}},
+            ]}});
+            let mut watch = map.world_mut().resource_mut::<WatchStatus>();
+            watch.table.as_mut().unwrap().apply(&Event::Move {
+                by: None,
+                impulse: 0,
+                made_for: false,
+                played: crate::net::api::Played::default(),
+                seq: 2,
+                state: end,
+            });
+            map
+        }
+
+        /// How long the strikes on the map have gone on, how many pits there are, and whether a stone stands
+        /// on the hook.
+        fn struck(app: &mut App) -> (Vec<(String, f32)>, usize, bool) {
+            let world = app.world_mut();
+            let strikes = (world.query::<&crate::strike::Strike>().iter(world))
+                .map(|s| (s.cell.clone(), s.secs))
+                .collect();
+            let pits = world.query::<&crate::pit::Mouth>().iter(world).count();
+            let stands = (world.query::<&PieceAt>().iter(world)).any(|at| at.cell == "hook");
+            (strikes, pits, stands)
+        }
+
+        /// An area that burns away in a stage of a move is struck from above first, all that is there as it
+        /// was until the beam lands; then what stood there goes and the pit opens, as it ever did.
+        #[test]
+        fn an_area_is_struck_before_it_burns_away_and_what_stands_there_stands_until_then() {
+            use crate::strike::{FALLS, LANDS, LENGTH};
+            let mut map = a_hook_that_is_struck(false);
+            map.update();
+            assert_eq!(struck(&mut map), (vec![], 0, true));
+            assert!(heard(&mut map).is_empty());
+            // The stage before is seen as long as any is; then the strike begins.
+            let mut frames = 0;
+            while struck(&mut map).0.is_empty() {
+                map.update();
+                frames += 1;
+                assert!(frames < 80, "nothing strikes it");
+            }
+            let shown = frames as f64 * 0.05;
+            assert!(
+                (shown - crate::stages::SHOWN).abs() < 0.2,
+                "after {shown} s"
+            );
+            assert_eq!(heard(&mut map), ["sounds/tick.ogg"]);
+            let (mut falls, mut lands) = (None, None);
+            while lands.is_none() {
+                let (strikes, pits, stands) = struck(&mut map);
+                let [(cell, secs)] = &strikes[..] else {
+                    panic!("{strikes:?}");
+                };
+                assert_eq!(cell, "hook");
+                let sounds = heard(&mut map);
+                if *secs < FALLS {
+                    assert!(sounds.is_empty(), "{sounds:?}");
+                } else if falls.is_none() {
+                    assert_eq!(sounds, ["sounds/cheer.ogg"]);
+                    falls = Some(*secs);
+                } else if pits > 0 {
+                    assert_eq!(sounds, ["sounds/thump.ogg"], "the pit's own");
+                }
+                assert_eq!(pits == 0, stands, "at {secs}");
+                if pits > 0 {
+                    lands = Some(*secs);
+                }
+                map.update();
+            }
+            let lands = lands.unwrap();
+            assert!((lands - LANDS).abs() < 0.11, "the pit opens at {lands}");
+            // What is left of it goes on over the pit, and is gone.
+            for _ in 0..(((LENGTH - LANDS) / 0.05) as u32 + 4) {
+                map.update();
+            }
+            assert_eq!(struck(&mut map), (vec![], 1, false));
+            assert!(heard(&mut map).is_empty());
+        }
+
+        /// A player who will not wait has the pit at once, and the beam with it; and one whose pieces are
+        /// still sees no beam at all.
+        #[test]
+        fn the_pit_waits_for_no_beam_where_the_table_does_not() {
+            let mut map = a_hook_that_is_struck(false);
+            map.update();
+            let end = |map: &mut App| {
+                let mut watch = map.world_mut().resource_mut::<WatchStatus>();
+                watch.table.as_mut().unwrap().end_stages();
+            };
+            end(&mut map);
+            map.update();
+            let (strikes, pits, _) = struck(&mut map);
+            assert_eq!((strikes.len(), pits), (1, 1));
+            assert!(strikes[0].1 >= crate::strike::FALLS, "{strikes:?}");
+            let mut sounds = heard(&mut map);
+            sounds.sort();
+            assert_eq!(sounds, ["sounds/cheer.ogg", "sounds/thump.ogg"]);
+            // Another watch takes it away.
+            map.world_mut().resource_mut::<WatchStatus>().table = None;
+            map.update();
+            assert!(struck(&mut map).0.is_empty());
+
+            let mut still = a_hook_that_is_struck(true);
+            let mut frames = 0;
+            while struck(&mut still).1 == 0 {
+                still.update();
+                assert!(struck(&mut still).0.is_empty());
+                frames += 1;
+                assert!(frames < 60, "the table waits for what is not seen");
+            }
+            assert_eq!(heard(&mut still), ["sounds/thump.ogg"]);
+        }
+
+        /// A board just built with an area burnt away has its pit, long since open, and nothing strikes it.
+        #[test]
+        fn nothing_strikes_an_area_that_was_burnt_away_as_the_board_was_built() {
+            let mut map = a_hook_that_is_struck(false);
+            let mut table = map_table(&["hook", "isles"], &[]);
+            table.room_code = "ZZ99ZZ".into();
+            table.state.state.ext = serde_json::json!({"view": {"badges": {"hook": ["burnt"]}}});
+            map.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+            for _ in 0..5 {
+                map.update();
+            }
+            assert_eq!(struck(&mut map), (vec![], 1, false));
+            assert!(heard(&mut map).is_empty());
+        }
+
         /// Areas adrift: a sheet over the picture that no click lands on, and a wormhole between two
         /// that lie apart, from the top of the one to the top of the other, that closes while either is
         /// burnt away. None to an area the game has no position for.

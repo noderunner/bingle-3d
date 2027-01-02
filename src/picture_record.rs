@@ -87,6 +87,11 @@ fn digest<'a>(
     if let Some(card) = look.get_mut("card").and_then(|c| c.as_table_mut()) {
         card.remove("pictures");
     }
+    // What strikes an area as it burns away: a picture has it as it is once that is over.
+    let board = look.get_mut("board").and_then(|b| b.as_table_mut());
+    for pit in board.into_iter().flat_map(pits) {
+        pit.remove("strike");
+    }
     look.retain(|_, part| part.as_table().is_none_or(|t| !t.is_empty()));
     let mut named = Vec::new();
     let look = toml::Value::Table(look);
@@ -109,6 +114,22 @@ fn digest<'a>(
     // As JSON, whose form no later version of a crate changes.
     let look = serde_json::to_string(&look).unwrap_or_default();
     sha256(format!("{DRAWN}\n{look}\n{}", used.join("\n")).as_bytes())
+}
+
+/// What a look says of areas that burn away, of each way its board may be laid.
+fn pits(board: &mut toml::Table) -> Vec<&mut toml::Table> {
+    fn of(board: &mut toml::Value) -> Option<&mut toml::Table> {
+        board.get_mut("areas")?.get_mut("pit")?.as_table_mut()
+    }
+    let mut out = Vec::new();
+    for (key, said) in board.iter_mut() {
+        out.extend(match key.as_str() {
+            "areas" => said.get_mut("pit").and_then(|p| p.as_table_mut()),
+            "other" => of(said),
+            _ => None,
+        });
+    }
+    out
 }
 
 /// A file's hash, the same whichever way a checkout ends the lines of a text: Git on Windows gives them another end.
@@ -260,6 +281,14 @@ mod tests {
             "[status]\nface = \"serif\"\n",
         ] {
             assert_eq!(of(&format!("{LOOK}{more}"), b"a model"), was, "{more}");
+        }
+        // Nor with what strikes an area before it burns away, which is over by then.
+        for root in ["board", "board.other"] {
+            let burnt = format!("{LOOK}[{root}.areas.pit]\nbadge = \"burnt\"\n");
+            let struck =
+                format!("{burnt}[{root}.areas.pit.strike.sounds]\nfalls = \"sounds/a.ogg\"\n");
+            assert_ne!(of(&burnt, b"a model"), was);
+            assert_eq!(of(&struck, b"a model"), of(&burnt, b"a model"), "{root}");
         }
         // The line ends Git gives a text on Windows: a look's, or a file's it names.
         assert_eq!(of(&LOOK.replace('\n', "\r\n"), b"a model"), was);
