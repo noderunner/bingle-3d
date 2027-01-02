@@ -102,13 +102,21 @@ fn digest<'a>(
     used.dedup();
     let used: Vec<String> = (used.iter())
         .map(|f| {
-            let hash = hashes.entry(f).or_insert_with(|| sha256(files[f]));
+            let hash = hashes.entry(f).or_insert_with(|| hash(files[f]));
             format!("{f} {hash}")
         })
         .collect();
     // As JSON, whose form no later version of a crate changes.
     let look = serde_json::to_string(&look).unwrap_or_default();
     sha256(format!("{DRAWN}\n{look}\n{}", used.join("\n")).as_bytes())
+}
+
+/// A file's hash, the same whichever way a checkout ends the lines of a text: Git on Windows gives them another end.
+fn hash(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => sha256(text.replace("\r\n", "\n").as_bytes()),
+        Err(_) => sha256(bytes),
+    }
 }
 
 /// Every text in this value, among which are the files it names.
@@ -253,7 +261,10 @@ mod tests {
         ] {
             assert_eq!(of(&format!("{LOOK}{more}"), b"a model"), was, "{more}");
         }
+        // The line ends Git gives a text on Windows: a look's, or a file's it names.
         assert_eq!(of(&LOOK.replace('\n', "\r\n"), b"a model"), was);
+        assert_eq!(of(LOOK, b"a\r\ntext"), of(LOOK, b"a\ntext"));
+        assert_ne!(of(LOOK, b"\xff\r\n"), of(LOOK, b"\xff\n"));
     }
 
     #[test]
