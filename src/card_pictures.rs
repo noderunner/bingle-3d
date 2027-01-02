@@ -29,9 +29,14 @@
 //!   list says is the one it was drawn from (`GameDef::digest`) is done with that; for another
 //!   (or from an older server, which does not say) the definition is asked for, and only one
 //!   drawn from another sample is drawn again. Those with none kept come first.
+//! - **Drawn for the files** (`--card-pictures DIR`, [`Making`]): every game of the server's that has a look,
+//!   not only the one of each family, each written to the folder as a PNG, and then the run ends. Nothing
+//!   else is different, so the files look as the client draws them, but that no time goes by.
+//!   `assets-src/card_pictures.py` runs it.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::f32::consts::PI;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
@@ -63,12 +68,15 @@ use crate::net::api::{GameDef, GameInfo, GameState, Position};
 use crate::net::server_url::ServerUrl;
 use crate::net::session::Problem;
 use crate::net::{Connection, Net, Request, ServerStatus, WatchStatus};
+use crate::picture_record::{Record, digests};
 use crate::stock::Stock;
 use crate::table::Table;
 
 pub struct CardPicturesPlugin {
     /// A run a script limits (`--frames`), which leaves the player's kept pictures alone.
     pub scripted: bool,
+    /// The folder every game's picture is drawn into (`--card-pictures`), by a run that does only that.
+    pub into: Option<PathBuf>,
 }
 
 impl Plugin for CardPicturesPlugin {
@@ -90,7 +98,11 @@ impl Plugin for CardPicturesPlugin {
         app.init_resource::<crate::toon::Toons>()
             .init_resource::<crate::rig::Rigs>()
             .init_resource::<crate::outline::Outlines>();
-        if let Some(folder) = Folder::of_run(self.scripted, kept_pictures::folder_named()) {
+        if let Some(into) = &self.into {
+            app.insert_resource(Making::new(into.clone()))
+                .add_systems(Startup, stop_the_clock)
+                .add_systems(Update, end_making.after(finish_drawing));
+        } else if let Some(folder) = Folder::of_run(self.scripted, kept_pictures::folder_named()) {
             app.insert_resource(Keeping {
                 folder,
                 drawn: kept_pictures::drawn(),
@@ -222,6 +234,122 @@ struct Keeping {
     drawn: String,
     /// The graphics card pictures are drawn with; nothing is kept when it is not known.
     gpu: Option<String>,
+}
+
+/// Every game's picture being drawn into a folder.
+#[derive(Resource)]
+struct Making {
+    into: PathBuf,
+    /// The digest of each game's look, as it is now.
+    now: BTreeMap<String, String>,
+    record: Record,
+    /// The pictures on their way to their files, each with its game.
+    writing: Vec<(String, Mutex<Written>)>,
+    /// What went wrong, for which the run fails.
+    failed: Vec<String>,
+}
+
+/// Whether a picture's file was written, once it was tried.
+type Written = Receiver<Result<(), String>>;
+
+/// The record's file in the folder.
+const RECORD: &str = "card_pictures.json";
+
+impl Making {
+    /// Into this folder, which may have the record of the pictures there are: those it is right for are not
+    /// drawn again.
+    fn new(into: PathBuf) -> Self {
+        let record = std::fs::read(into.join(RECORD)).ok();
+        Making {
+            now: digests(crate::assets::all()),
+            record: (record.and_then(|r| serde_json::from_slice(&r).ok())).unwrap_or_default(),
+            into,
+            writing: Vec::new(),
+            failed: Vec::new(),
+        }
+    }
+
+    /// The games to draw: those with a look whose picture is not of that look; where there is a private folder,
+    /// of its looks alone.
+    fn wanted(&self, defs: &[GameDef], appearances: &Appearances) -> Vec<String> {
+        let private = appearances.0.iter().any(|look| look.private);
+        (defs.iter().map(|d| &d.id))
+            .filter(|game| {
+                let look = appearances.for_game(game);
+                look.is_some_and(|look| look.private == private)
+                    && self.now.contains_key(*game)
+                    && (self.record.get(*game))
+                        .is_none_or(|was| was.as_ref() != self.now.get(*game))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Writes a picture, once it is read back from the graphics card.
+    fn write(&mut self, commands: &mut Commands, game: &str, image: &Handle<Image>) {
+        let (send, receive) = channel();
+        let file = self.into.join(format!("{game}.png"));
+        read_back(commands, game, image, move |pixels| {
+            let written = pixels
+                .and_then(kept_pictures::png)
+                .and_then(|png| std::fs::write(&file, png).map_err(|e| e.to_string()));
+            let _ = send.send(written);
+        });
+        self.writing.push((game.into(), Mutex::new(receive)));
+    }
+
+    /// Takes what was written since, and says whether all of it is.
+    fn all_written(&mut self) -> bool {
+        let Making {
+            writing,
+            failed,
+            record,
+            now,
+            ..
+        } = self;
+        writing.retain(|(game, receive)| {
+            let receive = receive.lock().unwrap_or_else(|e| e.into_inner());
+            match receive.try_recv() {
+                Err(TryRecvError::Empty) => return true,
+                Ok(Ok(())) => {
+                    record.insert(game.clone(), now.get(game).cloned());
+                }
+                Ok(Err(e)) => failed.push(format!("{game}: {e}")),
+                Err(TryRecvError::Disconnected) => failed.push(format!("{game}: not read back")),
+            }
+            false
+        });
+        writing.is_empty()
+    }
+}
+
+/// Has no time go by, so that what moves (water, clouds) is as it is in every other drawing of the same game.
+fn stop_the_clock(mut time: ResMut<Time<Virtual>>) {
+    time.pause();
+}
+
+/// Ends the run once every picture is in its file, and the record beside them.
+fn end_making(mut making: ResMut<Making>, samples: Res<Samples>, mut exit: MessageWriter<AppExit>) {
+    let drawn = samples.server.is_some()
+        && samples.queue.is_empty()
+        && samples.asked.is_none()
+        && samples.answers.is_empty()
+        && samples.drawing.is_none();
+    if !making.all_written() || !drawn {
+        return;
+    }
+    let text = serde_json::to_string_pretty(&making.record).unwrap_or_default();
+    if let Err(e) = std::fs::write(making.into.join(RECORD), text + "\n") {
+        making.failed.push(format!("{RECORD}: {e}"));
+    }
+    for problem in &making.failed {
+        error!("no picture of {problem}");
+    }
+    exit.write(if making.failed.is_empty() {
+        AppExit::Success
+    } else {
+        AppExit::error()
+    });
 }
 
 fn name_card(mut keeping: ResMut<Keeping>, gpu: Option<Res<RenderAdapterInfo>>) {
@@ -483,8 +611,8 @@ fn queue_games(
     status: Res<ServerStatus>,
     (appearances, chosen): (Res<Appearances>, Res<ChosenMembers>),
     depends: Depends,
-    mut samples: ResMut<Samples>,
-    mut pictures: ResMut<CardPictures>,
+    (mut samples, mut pictures): (ResMut<Samples>, ResMut<CardPictures>),
+    making: Option<Res<Making>>,
 ) {
     let Connection::Ready(snap) = &status.connection else {
         return;
@@ -518,7 +646,11 @@ fn queue_games(
         .chain(answers.iter().map(|(game, _)| game.as_str()))
         .chain(drawing.iter().map(|d| d.game.as_str()))
         .collect();
-    let wanted: Vec<String> = order(&snap.defs, &appearances, &chosen)
+    let all = match &making {
+        Some(making) => making.wanted(&snap.defs, &appearances),
+        None => order(&snap.defs, &appearances, &chosen),
+    };
+    let wanted: Vec<String> = all
         .into_iter()
         .filter(|id| !tried.contains(id) && !busy.contains(&id.as_str()))
         .collect();
@@ -720,6 +852,7 @@ fn start_drawing(
     wood: Res<BoardWood>,
     (environments, chosen): (Res<Environments>, Res<Chosen>),
     (status, depends, mut pictures): (Res<ServerStatus>, Depends, ResMut<CardPictures>),
+    mut making: Option<ResMut<Making>>,
     (server, mut meshes, mut materials, mut images, mut toons, mut rigs, mut outlines, mut stock): Laying,
 ) {
     if !between_games(&watch) {
@@ -740,6 +873,9 @@ fn start_drawing(
         Ok(info) => info,
         Err(problem) => {
             warn!("no picture of {game}: {}", problem.message());
+            if let Some(making) = &mut making {
+                making.failed.push(format!("{game}: {}", problem.message()));
+            }
             samples.tried.insert(game);
             return;
         }
@@ -768,6 +904,9 @@ fn start_drawing(
     let (Some(position), Some(env)) = (sample(&info, look), environments.chosen(&chosen)) else {
         if shown.is_some() {
             pictures.forget(&game);
+        }
+        if let Some(making) = &mut making {
+            making.record.insert(game.clone(), None);
         }
         samples.tried.insert(game);
         return;
@@ -870,7 +1009,7 @@ fn finish_drawing(
     mut pictures: ResMut<CardPictures>,
     waiting: Res<Waiting>,
     assets: Loaded,
-    keeping: Option<Res<Keeping>>,
+    (keeping, mut making): (Option<Res<Keeping>>, Option<ResMut<Making>>),
     (children, parts, skies): Drawn,
 ) {
     let Some(drawing) = samples.drawing.as_mut() else {
@@ -920,6 +1059,11 @@ fn finish_drawing(
     let drawing = samples.drawing.take().expect("one is drawn");
     if drawing.frames >= GIVE_UP {
         warn!("the picture of {} is taken unfinished", drawing.game);
+        if let Some(making) = &mut making {
+            making.failed.push(format!("{}: unfinished", drawing.game));
+        }
+    } else if let Some(making) = &mut making {
+        making.write(&mut commands, &drawing.game, &drawing.image);
     } else if let (Some(keeping), Some(facts)) = (keeping, drawing.facts.clone()) {
         keep(&mut commands, &keeping.folder, facts, &drawing);
     }
@@ -957,35 +1101,43 @@ fn note(folder: Folder, facts: Facts, said: String) {
         .detach();
 }
 
-/// Keeps a picture drawn: the image is read back from the graphics card, which takes a few frames
-/// and holds up none, then packed and written off the main thread.
+/// Keeps a picture drawn.
 fn keep(commands: &mut Commands, folder: &Folder, facts: Facts, drawing: &Drawing) {
-    let from = (drawing.sample.clone(), drawing.said.clone());
-    let mut work = Some((folder.clone(), facts, from));
+    let (folder, sample, said) = (folder.clone(), drawing.sample.clone(), drawing.said.clone());
+    read_back(commands, &drawing.game, &drawing.image, move |pixels| {
+        let kept = pixels.and_then(|pixels| {
+            let key = facts.key(crate::assets::private_digest);
+            folder.write(&key, (&sample, &said), pixels)
+        });
+        if let Err(e) = kept {
+            warn_once!("a game's picture is not kept: {e}");
+        }
+    });
+}
+
+/// Reads a picture back from the graphics card, which takes a few frames and holds up none, and gives its
+/// pixels to `then`, off the main thread.
+fn read_back(
+    commands: &mut Commands,
+    game: &str,
+    image: &Handle<Image>,
+    then: impl FnOnce(Result<Vec<u8>, String>) + Send + Sync + 'static,
+) {
+    let mut then = Some(then);
     commands
         .spawn((
-            Name::new(format!("The picture of {} read back", drawing.game)),
-            ReadbackOnce::texture(drawing.image.clone()),
+            Name::new(format!("The picture of {game} read back")),
+            ReadbackOnce::texture(image.clone()),
         ))
         .observe(move |read: On<ReadbackComplete>, mut commands: Commands| {
             commands.entity(read.entity).try_despawn();
-            let Some((folder, facts, (sample, said))) = work.take() else {
+            let Some(then) = then.take() else {
                 return;
             };
             let data = read.data.clone();
-            bevy::tasks::IoTaskPool::get()
-                .spawn(async move {
-                    let kept = kept_pictures::rows(&data)
-                        .ok_or_else(|| "its size is another".to_string())
-                        .and_then(|pixels| {
-                            let key = facts.key(crate::assets::private_digest);
-                            folder.write(&key, (&sample, &said), pixels)
-                        });
-                    if let Err(e) = kept {
-                        warn_once!("a game's picture is not kept: {e}");
-                    }
-                })
-                .detach();
+            let work =
+                async move { then(kept_pictures::rows(&data).ok_or("its size is another".into())) };
+            bevy::tasks::IoTaskPool::get().spawn(work).detach();
         });
 }
 

@@ -138,7 +138,10 @@ fn whatever_the_public_games_put_down_is_drawn() {
     let (played, names) = read(&dir);
     let looks = Appearances::built_in();
     assert_eq!(undrawn(&played, &looks, &names), Vec::<String>::new());
-    for look in &looks.0 {
+    // One that says nothing of pieces or cards has nothing left out (`standard.toml`).
+    let says =
+        |look: &&crate::appearance::Appearance| !look.pieces.is_empty() || look.cards.is_some();
+    for look in looks.0.iter().filter(says) {
         assert!(
             look.games.iter().any(|id| played.games.contains_key(id)),
             "none of {:?} was played: run scripts/played.sh",

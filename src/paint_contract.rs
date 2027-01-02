@@ -93,9 +93,23 @@ const GAMES: &[(&[&str], Colors)] = &[
         &["blooms", "blooms-4", "blooms-6", "blooms-8", "blooms-10"],
         &[(1, "red"), (1, "yellow"), (2, "blue"), (2, "black")],
     ),
-    (&["bowling-solitaire", "solitaire"], &[(1, "red")]),
+    (
+        &[
+            "bowling-solitaire",
+            "freecell",
+            "solitaire",
+            "solitaire-draw-3",
+            "spider",
+            "spider-1",
+            "spider-2",
+        ],
+        &[(1, "red")],
+    ),
     (&["ataxx"], &[(1, "red"), (2, "blue")]),
-    (&["breakthrough"], &[(1, "white"), (2, "black")]),
+    (
+        &["breakthrough", "grand-dice-chess"],
+        &[(1, "white"), (2, "black")],
+    ),
     (&["brandubh"], &[(1, "black"), (2, "white")]),
     (
         &[
@@ -457,11 +471,12 @@ mod tests {
     }
 
     #[test]
-    fn a_game_with_no_look_keeps_it_in_the_standard_look() {
+    fn a_game_whose_look_has_no_seats_keeps_it_in_the_standard_look() {
         let mut none = 0;
         for (ids, _) in GAMES {
             for game in *ids {
-                if Appearances::built_in().for_game(game).is_none() {
+                let looks = Appearances::built_in();
+                if looks.for_game(game).is_none_or(|l| l.seats.is_empty()) {
                     none += 1;
                     let bad = unallowed(breaches_of(game, None));
                     assert!(bad.is_empty(), "{}", bad.join("\n"));

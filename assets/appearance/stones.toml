@@ -74,3 +74,11 @@ wood = "cherry"
 tint = [0.50, 0.40, 0.36]
 clearcoat = 0.2
 clearcoat_roughness = 0.35
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"havannah-10" = "pictures/cards/havannah-10.png"
+"havannah-6" = "pictures/cards/havannah-6.png"
+"havannah-8" = "pictures/cards/havannah-8.png"
+"mycelium-1.0.0" = "pictures/cards/mycelium-1.0.0.png"
+"yavalath" = "pictures/cards/yavalath.png"

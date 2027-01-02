@@ -41,3 +41,12 @@ wood = "walnut"
 tint = [0.62, 0.55, 0.52]
 clearcoat = 0.25
 clearcoat_roughness = 0.3
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"tak-3x3" = "pictures/cards/tak-3x3.png"
+"tak-4x4" = "pictures/cards/tak-4x4.png"
+"tak-5x5" = "pictures/cards/tak-5x5.png"
+"tak-6x6" = "pictures/cards/tak-6x6.png"
+"tak-7x7" = "pictures/cards/tak-7x7.png"
+"tak-8x8" = "pictures/cards/tak-8x8.png"

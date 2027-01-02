@@ -1421,6 +1421,12 @@ A game's own rules and its players' words keep their terms.
   another seat's (`color_put_down`), and by the name only where that is not said. The generic stone stands for a
   piece only in a game whose look has no models; where it has some, a name without one is logged once a run
   (`Kinds::unknown`), and only a piece that is on the board is drawn as a stone. No Bevy systems in it.
+- `src/picture_record.rs`: what each game's card picture was drawn from (`digests`: the parts of its look a picture
+  can show, and the bytes of every file those name), against the record of the files made
+  (`assets-src/card_pictures.json`). **When its test fails, run `assets-src/card_pictures.py`** (its README, *The
+  pictures on the games' cards*): it draws them with this client (`--card-pictures`, `card_pictures::Making`), on a
+  machine with a graphics card. A part of a look that no picture shows goes into `UNSEEN`; **a change to how a picture
+  is drawn raises `kept_pictures::DRAWN`**. No Bevy in it.
 - `src/played.rs` (tests only): whether all that Bingle's games offer to put down is drawn with their looks.
   Bingle's `scripts/selections` plays them at random; what they offered is kept in
   `tests/fixtures/played/selections.json`, which `scripts/played.sh` makes again when a game with a look is added or

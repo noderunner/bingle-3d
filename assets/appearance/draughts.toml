@@ -32,3 +32,7 @@ wood = "maple"
 tint = [0.66, 0.13, 0.10]
 clearcoat = 0.35
 clearcoat_roughness = 0.22
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"draughts" = "pictures/cards/draughts.png"

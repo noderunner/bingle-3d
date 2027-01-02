@@ -67,3 +67,14 @@ wood = "cherry"
 tint = [0.50, 0.40, 0.36]
 clearcoat = 0.2
 clearcoat_roughness = 0.35
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"go-13x13" = "pictures/cards/go-13x13.png"
+"go-19x19" = "pictures/cards/go-19x19.png"
+"go-9x9" = "pictures/cards/go-9x9.png"
+"gomoku" = "pictures/cards/gomoku.png"
+"meridians" = "pictures/cards/meridians.png"
+"meridians-5" = "pictures/cards/meridians-5.png"
+"meridians-7" = "pictures/cards/meridians-7.png"
+"pente" = "pictures/cards/pente.png"

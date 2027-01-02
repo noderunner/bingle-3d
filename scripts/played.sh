@@ -10,7 +10,9 @@ bingle=${BINGLE_CHECKOUT:-$here/../bingle}
 mapfile -t games < <(python3 - "$here"/assets/appearance/*.toml <<'PY'
 import sys, tomllib
 for file in sys.argv[1:]:
-    print(*tomllib.load(open(file, "rb"))["games"], sep="\n")
+    look = tomllib.load(open(file, "rb"))
+    if "pieces" in look or "cards" in look:
+        print(*look["games"], sep="\n")
 PY
 )
 cd "$bingle"

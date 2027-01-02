@@ -5540,3 +5540,19 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     as before. Of several that arrive at one place, one is shown: the one the selection names, else the first. From an
     older server, which says nothing, all is as 57 has it, so `API_VERSION` stays. The test of what random games put
     down takes `puts` too, and the list of names that show nothing is only for what is not said.
+60. **The games' pictures are files made ahead of time** (2027-01-01, #432; the maintainer's). It turns round #68
+    (drawn by the client as it runs) and #198 (kept between starts): a first start loaded every game's board and
+    pieces to fill the main screen, for about 10 s with many looks, and did so again for another server, wood or
+    driver. The client still draws them, with the code that lays a table, but for a script: `--card-pictures DIR`
+    draws every game of a server's that has a look, and `assets-src/card_pictures.py` makes the files of that.
+    - **A PNG of 256 colors**: 96 kB a picture where all colors took 225 and the strongest compression 174, and no
+      difference to be seen side by side. A JPEG would be a third of it.
+    - **Each game has its own, unless it looks like another's**: two pictures of which no spot (a fiftieth of a
+      side) differs by more than 30 of 255 share one file (two drawings of one game differ by 20 at most, the two
+      games nearest each other by 64). The look names it (`[card.pictures]`), so a private
+      folder's and a server's are found as ours are.
+    - **A test says when one is old** (`picture_record.rs`): by a digest of what of the look a picture can show, of
+      the files that names and of those every picture shares. Not of sounds, panels or what happens in play, so a
+      look may change there freely. A position changed in Bingle alone it cannot see.
+    - **The games with no look have one for this** (`appearance/standard.toml`), which says nothing else.
+    - **The board's wood is the default one** in every picture, whatever the player chose.

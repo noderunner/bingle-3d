@@ -127,6 +127,7 @@ mod panel_art;
 mod panel_grip;
 mod patience;
 mod picks;
+mod picture_record;
 mod piece_words;
 mod pit;
 mod play;
@@ -533,6 +534,7 @@ fn main() -> AppExit {
                 card_table::CardTablePlugin,
                 card_pictures::CardPicturesPlugin {
                     scripted: opts.last_frame().is_some(),
+                    into: opts.card_pictures.clone(),
                 },
                 hand_strip::HandStripPlugin,
                 (
