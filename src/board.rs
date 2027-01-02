@@ -4329,7 +4329,14 @@ impl Plunging<'_, '_, '_, '_, '_> {
             .filter(|(_, l, _)| l.from == cell)
             .filter_map(|(entity, l, at)| Some((entity, l.piece.as_ref()?, at)))
             .collect();
-        // Each with its model, if that is on the board still, and where it stood.
+        // One that comes once the water has closed goes from where the board has it now, and finds those who
+        // stayed there.
+        let closed = scene.as_ref().is_some_and(|(_, rising, _)| {
+            matches!(crate::depths::act_of(rising),
+                Some(depths::Act::Sinks(sinking)) if rising.secs >= sinking.closes())
+        });
+        // Each with its model, if that is on the board still, and where it stood: the player's own were
+        // lifted as they built the move.
         let mut going: Vec<(PieceOnBoard, Option<Entity>, Transform, usize)> = Vec::new();
         for piece in new {
             let model = gone.iter().position(|(_, p, _)| **p == piece);
@@ -4337,7 +4344,7 @@ impl Plunging<'_, '_, '_, '_, '_> {
             let Some(was) = stood(&piece, model.map(|(.., at)| at)) else {
                 continue;
             };
-            let at = model.map_or(rests[was], |(.., at)| *at);
+            let at = (model.filter(|_| closed)).map_or(rests[was], |(.., at)| *at);
             going.push((piece, model.map(|(entity, ..)| entity), at, was));
         }
         let leads = have.is_empty();
@@ -4363,15 +4370,12 @@ impl Plunging<'_, '_, '_, '_, '_> {
                 was: *was,
                 nth: nth(i),
             });
-        // One that comes once the water has closed finds those who stayed where the board has them now.
-        let mut closed = false;
         let entity = match scene {
             Some((entity, mut rising, mut deep)) => {
                 let secs = rising.secs;
                 if let crate::sea::Element::Depths(_, depths::Act::Sinks(sinking)) =
                     &mut rising.element
                 {
-                    closed = secs >= sinking.closes();
                     from.iter().for_each(|_| sinking.joined(secs));
                 }
                 let lasts = rising.element.lasts();
@@ -20358,6 +20362,35 @@ depths = { sinks = ["dive"], with = ["bring"], surges = ["rise"], sounds = { tur
                 now.distance(rest.unwrap()) < 1e-3,
                 "it closes the gap at last"
             );
+        }
+
+        /// The player's own were lifted as they built the move: they stand where they stood once it is sent,
+        /// those a later selection adds too.
+        #[test]
+        fn those_lifted_as_the_move_was_built_go_under_from_where_they_stood() {
+            let mut app = with_a_whale(false);
+            let (fish, keep) = (("fish", "green"), ("keeper", "white"));
+            let mut stood = Vec::new();
+            let mut q = app.world_mut().query::<(&PieceAt, &mut Transform)>();
+            for (at, mut t) in q.iter_mut(app.world_mut()) {
+                if at.piece.piece != "keeper" {
+                    stood.push(t.translation);
+                    t.translation.y += 0.04;
+                }
+            }
+            assert_eq!(stood.len(), 3);
+            selects(&mut app, (2, 7, 6), "dive", &[fish, fish, keep], &[]);
+            selects(&mut app, (3, 7, 6), "bring", &[fish, keep], &[]);
+            app.update();
+            selects(&mut app, (4, 7, 7), "bring", &[keep], &[]);
+            app.update();
+            let mut q = (app.world_mut()).query::<(&crate::depths::Sinker, &Transform)>();
+            let go: Vec<Vec3> = q.iter(app.world()).map(|(_, t)| t.translation).collect();
+            assert_eq!(go.len(), 3);
+            for at in &stood {
+                let there = go.iter().filter(|t| t.distance(*at) < 1e-5).count();
+                assert_eq!(there, 1, "{at} of {go:?}");
+            }
         }
 
         /// One sent after the piece once the water has closed over that goes alone: nobody is taken under
