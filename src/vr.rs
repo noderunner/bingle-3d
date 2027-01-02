@@ -509,7 +509,7 @@ impl HudPress {
 }
 
 #[cfg(feature = "vr")]
-pub use headset::{VrPlugin, with_headset};
+pub use headset::{VrPlugin, tell_display, with_headset};
 
 #[cfg(feature = "vr")]
 mod headset {
@@ -536,6 +536,7 @@ mod headset {
     use crate::slab_buttons::{ButtonsOnSlab, SlabButtonsPlugin};
     use crate::spread::Open;
     use crate::table_size::{AtTheEdge, Fitted, TableSize, edge, measured, with_the_edge};
+    use crate::telemetry;
     use crate::vr_hud::{self, HudHead, HudReach, HudShown, HudSystems, VrHudPlugin};
     use crate::vr_keyboard::VrKeyboardPlugin;
     use crate::vr_panels::{
@@ -558,7 +559,7 @@ mod headset {
     use bevy_mod_openxr::action_set_syncing::{OxrActionSetSyncSet, OxrSyncActionSet};
     use bevy_mod_openxr::exts::OxrEnabledExtensions;
     use bevy_mod_openxr::init::OxrInitPlugin;
-    use bevy_mod_openxr::resources::OxrInstance;
+    use bevy_mod_openxr::resources::{OxrFrameState, OxrInstance};
     use bevy_mod_openxr::session::OxrSession;
     use bevy_mod_openxr::spaces::OxrSpaceLocationFlags;
     use bevy_mod_openxr::types::{AppInfo, Version};
@@ -863,6 +864,20 @@ mod headset {
                 Err(e) => warn!("headset: {} has no grip: {e}", HANDS[number]),
             }
         }
+    }
+
+    /// When the headset shows the frame under way, for `--telemetry`. The runtime says it as the frame begins,
+    /// while there is a session: what was said of one before it is not said again.
+    pub fn tell_display(
+        state: Option<Res<OxrFrameState>>,
+        mut display: ResMut<telemetry::Display>,
+    ) {
+        display.0 = state
+            .filter(|state| state.is_changed())
+            .map(|state| telemetry::Shown {
+                at: state.predicted_display_time.as_nanos(),
+                period: state.predicted_display_period.as_nanos(),
+            });
     }
 
     /// Asks the display for the rate chosen (`frame_pace::HeadsetRate`), or the nearest it

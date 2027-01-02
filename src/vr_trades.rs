@@ -22,6 +22,7 @@
 //! Reading them has no Bevy systems in it.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use bevy::asset::AssetId;
 use bevy::light::{
@@ -80,6 +81,26 @@ pub fn parse(text: &str) -> Result<Trades, String> {
         }
     }
     Ok(trades)
+}
+
+/// The list [`parse`] reads it from.
+impl fmt::Display for Trades {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let number = |what: &str, n: Option<usize>| n.map(|n| format!("{what}={n}"));
+        let word = |said: &str, on: bool| on.then(|| said.to_string());
+        let all = [
+            number("figures", self.figures),
+            number("cascades", self.cascades),
+            number("lamps", self.lamps),
+            word("lampshadows=off", self.no_lamp_shadows),
+            word("shadowedge=hard", self.hard_edges),
+            number("shadows", self.shadows),
+            number("msaa", self.msaa.map(|n| n as usize)),
+            word("pipelined=on", self.pipelined),
+        ];
+        let all: Vec<String> = all.into_iter().flatten().collect();
+        f.write_str(&all.join(","))
+    }
 }
 
 /// What is given up in this run: what `--vr-trade` asks, else what `config.toml` keeps.
@@ -410,6 +431,8 @@ mod tests {
             pipelined: true,
         };
         assert_eq!(all, Ok(wanted));
+        assert_eq!(parse(&wanted.to_string()), Ok(wanted));
+        assert_eq!(Trades::default().to_string(), "");
         assert_eq!(parse(""), Ok(Trades::default()));
         for wrong in [
             "figures",

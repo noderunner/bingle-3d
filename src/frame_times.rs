@@ -23,9 +23,12 @@ impl Plugin for FrameTimesPlugin {
             .add_systems(First, measure)
             .add_plugins((
                 EntityCountDiagnosticsPlugin::default(),
-                RenderDiagnosticsPlugin,
                 LogDiagnosticsPlugin::default(),
             ));
+        // `--telemetry` reads it too.
+        if !app.is_plugin_added::<RenderDiagnosticsPlugin>() {
+            app.add_plugins(RenderDiagnosticsPlugin);
+        }
     }
 }
 

@@ -2147,6 +2147,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sonora",
+ "sysinfo",
  "toml",
  "tungstenite",
  "ureq",

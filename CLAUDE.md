@@ -2281,6 +2281,14 @@ A game's own rules and its players' words keep their terms.
 - `src/frame_times.rs`: what `--frame-times` logs: how long the frame took by the wall clock
   (`frame_wall_time`; Bevy's `frame_time` in a debug build is the game's clock's, a fixed step in a run a
   script limits), and each drawing pass on the processor and on the graphics card.
+- `src/telemetry.rs`: `--telemetry FILE`, every frame written down: what it took and had, the game's own work and
+  each pass on the processor and the graphics card, with the program's memory and each core's use once a second and
+  a summary of the slow frames at the end. **The systems only look at clocks and send what they saw**; the file is
+  written, and the system asked, on a thread of its own (`Writer`, which `main.rs` starts before the app and ends
+  after it). Bevy does not say which frame the passes' times that come back are of, so the drawing records the
+  frame's number among them (`stamp`, `collect`). `vr.rs` tells it what the headset's runtime says of each frame
+  (`tell_display`). `telemetry/record.rs` is the file's lines and the summary, with no Bevy in it; **no line has a
+  name, an address, a room or a game in it**, and a new one keeps to that.
 - `src/frame_pace.rs`: the most frames a second the window draws (60 by default; `max_fps` in
   `config.toml`, `--max-fps`; stepped by *Settings, Graphics*, `next_limit`; a run a script limits
   ignores the config's): each frame ends waiting for the next to be due. Not in a headset,
@@ -2343,6 +2351,7 @@ A game's own rules and its players' words keep their terms.
   this Bevy: plan, decision 10) and `openxr`, which they already build.
   `flate2` (which Bevy's PNG reading already builds) inflates a release's archives for the
   client's update; their containers are read by `src/update/archive.rs`, not by a crate.
+  `sysinfo` (which Bevy already builds) says the program's memory and each core's use for `--telemetry`.
   Bevy's `jpeg` feature reads the scanned textures.
 - **The API's schema**: `schema/` holds the JSON Schema of the API version the client targets
   (`API_VERSION` in `src/net/api.rs`), copied from Bingle's `docs/api.schema.json`, and a test reads

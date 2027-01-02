@@ -134,7 +134,7 @@ impl Plugin for FramePacePlugin {
     }
 }
 
-fn wait_for_next_frame(limit: Res<FrameTime>, mut due: Local<Option<Instant>>) {
+pub fn wait_for_next_frame(limit: Res<FrameTime>, mut due: Local<Option<Instant>>) {
     let Some(frame) = limit.0 else {
         *due = None;
         return;

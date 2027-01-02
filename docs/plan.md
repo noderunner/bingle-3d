@@ -5515,3 +5515,14 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     drawn all the same**, as the stone, with that warning: it is there, and not to see it is worse than to see it as
     something plain. What was turned down: each look listing the names that are no pieces (one forgotten is a stone
     again). To come, with Bingle: the API saying what a selection puts down, so that none of this is guessed.
+58. **A file of every frame, for finding the slow ones** (2027-01-01, #392). `--telemetry FILE` writes what each frame
+    took, had and spent in each pass, and ends with a summary that names the worst frames and what took longer in
+    them than usual. **JSON, an object a line, and not CSV**: the passes differ from run to run and with the settings,
+    and a new field breaks no reader. **An option, and not a row in *Settings***: it is for whoever looks for what is
+    slow, and a player who is asked for a file can be told the option; a row can come if one is often asked for.
+    **The frame's number travels with its times**: what the graphics card says comes back frames later, and Bevy
+    does not say of which frame it is, so the number is recorded among the measurements themselves. What was turned
+    down: counting how many frames late they come, which changes from one to the next. **The game's own work is
+    timed too**, which the issue did not ask for: a frame that is slow with every pass as quick as ever would
+    otherwise say nothing of why. Frames under a loading screen are written and left out of the summary, whose
+    worst would all be theirs.

@@ -350,6 +350,38 @@ and `--max-fps N` for one run. On a 144 Hz monitor, 72 keeps in step with it.
 of its drawing took on the processor and on the graphics card: the first thing to look at when the
 client is slow.
 
+`--telemetry FILE` writes every frame down, to find the slow ones and why they were: a JSON object a line,
+each with its `kind`. Times are in milliseconds, but for `at`, in seconds since the client started.
+
+- `head`: the client's version, the system, the graphics card and its driver, the picture's size, the graphics
+  settings and `--vr-trade`. A `settings` line follows whenever one of them is changed.
+- `frame`, for each: what it `took`, from its start to the next one's; what it `had` (what `max_fps` gives, or the
+  headset's display) and whether it was `over` that, by more than a tenth; the `game`'s own work in it, before
+  the wait for the next; and how long each of its `passes` took on the processor (`cpu`) and on the graphics card
+  (`gpu`). In a headset also how many of the display's pictures were `missed` because of it. `loading` says that a
+  loading screen stood over it. Passes run at once, and the graphics card works on a frame while the game is at
+  the next, so they do not add up to what the frame took.
+- `second`, once a second: the program's `memory` in MiB, its use of the processor in percent of one core
+  (`program`), and how busy each of the `cores` is.
+- `summary`, the last: the `median` frame, what the slowest hundredth took or more (`slowest_1_percent`), how many
+  were `over`, the median of each pass, and the worst `spikes` (from half as long again as the median on), each
+  with what took `longer` in it than usual. Nothing there says that the frame waited for something not measured,
+  such as the system. What a loading screen covered is only counted.
+
+An existing file of that name is written over. Nothing is sent anywhere, and no player, server, room or game is
+named in the file, so it can be attached to an issue. To read one with `jq`:
+
+```sh
+bingle-3d --telemetry slow.jsonl
+jq 'select(.kind == "summary")' slow.jsonl
+jq -c 'select(.kind == "frame" and .over)' slow.jsonl
+```
+
+What neither says (one call to the graphics card, one shader, when each system ran) is for other tools:
+[RenderDoc](https://renderdoc.org) takes a frame of the running client apart, and
+[Tracy](https://github.com/wolfpld/tracy) shows a timeline of every system, from a build with
+`--features bevy/trace_tracy`.
+
 In a headset that limit is off: the VR runtime paces the frames to the headset's display, not the
 PC's monitor, even when the picture is streamed to it. `vr_refresh_rate` in `config.toml` (or
 `--vr-refresh 90` for a run) asks the headset for one of its own rates (72, 90, 120…, the nearest

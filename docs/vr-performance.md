@@ -20,6 +20,28 @@ the processor of any other machine. Two traps, for whoever measures it again:
   `U_PACING_APP_USE_MIN_FRAME_PERIOD=1` for its service turns that off.
 - At 300 × 300 an eye the graphics card has next to nothing to do: what is left is the processor's.
 
+## To measure it again: `--telemetry FILE`
+
+`--telemetry FILE` (README, *Building*) writes down every frame: what it took, what the headset's display
+gave it and how many pictures were missed, the game's own work, and every pass on the processor and on the graphics
+card. Its last line says the median, the slowest hundredth and the worst frames with what took longer in them.
+In a headset the head of the file has the size of an eye's picture and the `--vr-trade` it ran with, so that two
+files can be set side by side:
+
+```sh
+bingle-3d --vr --vr-trade cascades=2 --telemetry cascades.jsonl
+jq -c 'select(.kind == "summary") | {median, slowest_1_percent, over, passes}' cascades.jsonl
+```
+
+- Play until the table has been seen for a minute, then quit from the menu: the summary is written as the client
+  ends. The frames under a loading screen are in the file and not in the summary.
+- A frame that is `over` with no pass longer than usual waited for something else: the runtime, the system, or
+  the drawing's own preparation on the processor, which Bevy does not time as a pass.
+- **The option itself costs 0.15 ms a frame**: 3.49 ms with it (3.485 to 3.490) and 3.33 without (3.308 to 3.352),
+  three runs of 3000 frames each by turns, of `--showcase` at 1280 × 720 with `--max-fps 0` on an RTX 5080
+  Laptop. Of the 11.1 ms of a headset at 90 Hz that is a seventieth; it was not measured in one.
+- It writes some 700 bytes a frame: 4 MB a minute at 90 a second.
+
 ## What it was, and what is in `main`
 
 | | 71 pieces | a crowded board of 8 players |
