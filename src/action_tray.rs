@@ -239,6 +239,7 @@ mod tests {
             }],
             captures: Vec::new(),
             converts_to: Default::default(),
+            puts: None,
             path: Vec::new(),
         }
     }

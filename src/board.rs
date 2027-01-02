@@ -5145,7 +5145,7 @@ fn wanted_pieces(
     kit: &Kit,
     previews: &[&Position],
     turn: Option<&Turn>,
-    coming: &[(&str, String)],
+    coming: &[(&str, PieceOnBoard)],
 ) -> Vec<PieceAt> {
     let marks = Marks::during(&table.state.state, turn);
     let cells = crowd_cells(table, kit, turn, coming);
@@ -5322,13 +5322,13 @@ fn make_room(
 
 /// The pieces at each position as the move being built leaves them: what a sacrifice took gone
 /// until the move is played or taken back (`take_offered`); and where the pieces stand as a
-/// crowd, what it moves where it went (`crowd_after`) and what it puts down (`coming`, of the
-/// mover's color) among those there, each last at its position.
+/// crowd, what it moves where it went (`crowd_after`) and what it puts down (`coming`) among
+/// those there, each last at its position.
 fn crowd_cells(
     table: &Table,
     kit: &Kit,
     turn: Option<&Turn>,
-    coming: &[(&str, String)],
+    coming: &[(&str, PieceOnBoard)],
 ) -> BTreeMap<String, Vec<PieceOnBoard>> {
     unmarked(crowd_cells_marked(table, kit, turn, coming))
 }
@@ -5354,7 +5354,7 @@ fn crowd_cells_marked(
     table: &Table,
     kit: &Kit,
     turn: Option<&Turn>,
-    coming: &[(&str, String)],
+    coming: &[(&str, PieceOnBoard)],
 ) -> BTreeMap<String, Vec<(PieceOnBoard, bool)>> {
     let turn = turn.filter(|t| t.asked_at == table.state.move_seq);
     let mover = table.yours().map_or("", |s| s.color.as_str());
@@ -5379,14 +5379,9 @@ fn crowd_cells_marked(
         }
     }
     if crowded {
-        for (cell, id) in coming {
-            cells.entry(cell.to_string()).or_default().push((
-                PieceOnBoard {
-                    piece: id.clone(),
-                    color: mover.to_string(),
-                },
-                false,
-            ));
+        for (cell, piece) in coming {
+            let there = cells.entry(cell.to_string()).or_default();
+            there.push((piece.clone(), false));
         }
     }
     cells
@@ -10376,7 +10371,6 @@ fn show_turn(
         }
     }
 
-    let color = table.yours().map_or("", |s| s.color.as_str());
     let Some(turn) = turn else { return };
     // Over a piece a move may start with that leaves another where it stood (a ring, which
     // leaves a disc), what it would leave, see-through in its place.
@@ -10416,8 +10410,8 @@ fn show_turn(
     // Which of those it puts down at each position each is: they are the last there, in order.
     let mut put_at: HashMap<&str, usize> = HashMap::new();
     let mut placed_at: HashMap<&str, usize> = HashMap::new();
-    for (cell, id) in &coming {
-        let id = id.as_str();
+    for (cell, PieceOnBoard { piece: id, color }) in &coming {
+        let (id, color) = (id.as_str(), color.as_str());
         // Where the preview has moved what a selection placed (`Shifted`), unless it took it off.
         let n = placed_at.entry(cell).or_default();
         *n += 1;
@@ -10452,13 +10446,12 @@ fn show_turn(
             }
         };
         let kind = kit.piece(id);
-        let word = kit.color_of(id, placing_color(table));
         // Once the move is sent it is shown as played, solid, without waiting for the server.
         let sent = turn.stage == Stage::Sending;
         let material = if sent {
-            kit.wears(kind, word)
+            kit.wears(kind, color)
         } else {
-            kit.wears_see_through(kind, word)
+            kit.wears_see_through(kind, color)
         };
         let mut ghost = commands.spawn((
             Name::new(format!("Ghost at {cell}")),
@@ -10475,7 +10468,7 @@ fn show_turn(
 }
 
 /// What the move being built puts down, shown see-through (`show_turn`): each position and the
-/// kind of piece that would stand there. What the selections made put down, at every stage of
+/// piece that would stand there, in the color the server says, else the one it is placed in. What the selections made put down, at every stage of
 /// the move being built (while the next selection of the same impulse is chosen too, the second
 /// of an opening's two placements, and while the server cannot be asked what follows, until
 /// the move is sent or taken back); and under the pointer, `hovered`, where a click would put
@@ -10487,7 +10480,7 @@ fn coming<'a>(
     turn: &'a Turn,
     hovered: Option<&'a str>,
     in_flight: &[&str],
-) -> Vec<(&'a str, String)> {
+) -> Vec<(&'a str, PieceOnBoard)> {
     let cells = &table.state.state.cells;
     let color = table.yours().map_or("", |s| s.color.as_str());
     let targets = turn.targets();
@@ -10580,7 +10573,14 @@ fn coming<'a>(
         if id.is_empty() && kit.kinds.have_models() {
             continue;
         }
-        out.push((cell, id.to_string()));
+        let color = (coming.color).unwrap_or_else(|| kit.color_of(id, placing_color(table)));
+        out.push((
+            cell,
+            PieceOnBoard {
+                piece: id.to_string(),
+                color: color.to_string(),
+            },
+        ));
     }
     out
 }
@@ -14582,6 +14582,7 @@ mod tests {
                 ],
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             };
             let mut turn = Turn::new(1);
@@ -14649,6 +14650,7 @@ mod tests {
                 gestures: vec![Gesture::pos(to)],
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             };
             let stones = |at: &[&str]| Position {
@@ -14952,6 +14954,7 @@ wood = "contrast"
                 ],
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             };
             let mut turn = Turn::new(1);
@@ -15074,6 +15077,72 @@ wood = "contrast"
         }
 
         #[test]
+        fn what_arrives_by_a_selection_is_shown_in_the_color_the_server_says() {
+            use crate::net::api::{Arrival, Gesture, LegalSelection, Selections};
+            use crate::play::Turn;
+
+            // White raises something on each, by a selection that names no piece: what, and whose, is
+            // what the server says arrives.
+            let raise = |to: &str, puts: Option<&[&str]>| LegalSelection {
+                notation: to.into(),
+                action: "raise".into(),
+                to: Some(to.into()),
+                piece: Some("chant".into()),
+                gestures: vec![Gesture::pos(to)],
+                puts: puts.map(|colors| {
+                    let arrives = |color: &&str| Arrival {
+                        at: to.into(),
+                        piece: "q".into(),
+                        color: color.to_string(),
+                    };
+                    colors.iter().map(arrives).collect()
+                }),
+                ..Default::default()
+            };
+            let shown = |puts: Option<&[&str]>| {
+                let mut app = with_looks();
+                let cells: &[(&str, &[(&str, &str)])] = &[("a1", &[("q", "white")])];
+                let mut table = grid_table("g", cells);
+                table.game.seats = vec![crate::net::api::GameSeat {
+                    seat: 1,
+                    color: "white".into(),
+                    name: "Ana".into(),
+                    bot: String::new(),
+                    yours: true,
+                }];
+                app.world_mut().resource_mut::<WatchStatus>().table = Some(table);
+                app.update();
+                let mut turn = Turn::new(1);
+                turn.answered(Selections {
+                    seat: 1,
+                    ply: 1,
+                    made: vec![],
+                    options: vec![raise("c1", puts), raise("c3", puts)],
+                    complete: false,
+                    may_end: false,
+                    state: None,
+                });
+                turn.gesture(&Gesture::pos("c1"));
+                app.world_mut().resource_mut::<WatchStatus>().turn = Some(turn);
+                app.update();
+                app.update();
+                let ghosts = {
+                    let mut kits = app.world_mut().query::<&Kit>();
+                    kits.single(app.world()).unwrap().ghosts.clone()
+                };
+                let mut q = app
+                    .world_mut()
+                    .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<Ghost>>();
+                let drawn: Vec<_> = q.iter(app.world()).map(|m| m.0.clone()).collect();
+                let whose = |m| ghosts.iter().find(|(_, g)| *g == m).map(|(w, _)| w.clone());
+                drawn.iter().map(|m| whose(m).unwrap()).collect::<Vec<_>>()
+            };
+            assert_eq!(shown(Some(&["black"])), ["black"], "another's");
+            assert_eq!(shown(Some(&[""])), ["white"], "whoever plays it");
+            assert!(shown(Some(&[])).is_empty(), "nothing arrives");
+        }
+
+        #[test]
         fn each_placement_made_is_shown_until_the_impulse_is_sent_or_taken_back() {
             use crate::net::api::{Gesture, LegalSelection, Selections};
             use crate::net::session::Problem;
@@ -15089,6 +15158,7 @@ wood = "contrast"
                 gestures: vec![Gesture::pos(cell)],
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             };
             let answer = |made: &[&str], options: Vec<LegalSelection>| Selections {
@@ -15187,6 +15257,7 @@ wood = "contrast"
                     gestures,
                     captures: takes.iter().map(|c| c.to_string()).collect(),
                     converts_to: Default::default(),
+                    puts: None,
                     path: Vec::new(),
                 }
             };
@@ -15343,6 +15414,7 @@ wood = "contrast"
                     // As the server says it (API 1.10): a pin takes the piece it aims at.
                     captures: aim.map(|a| vec![a.into()]).unwrap_or_default(),
                     converts_to: Default::default(),
+                    puts: None,
                     path: Vec::new(),
                 }
             };
@@ -17237,6 +17309,7 @@ wood = "contrast"
                 gestures: vec![Gesture::pos("a1"), Gesture::pos(to), Gesture::pos(aim)],
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             };
             let mut turn = Turn::new(1);
@@ -17662,6 +17735,7 @@ wood = "contrast"
                     .collect(),
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             }
         }
@@ -18667,6 +18741,7 @@ wood = "contrast"
                 ],
                 captures: Vec::new(),
                 converts_to: Default::default(),
+                puts: None,
                 path: Vec::new(),
             };
             let mut turn = Turn::new(1);

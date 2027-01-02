@@ -29,7 +29,7 @@ use crate::cursor::{Locate, Located, Sense, Takes, Under, asked};
 use crate::drag::{self, Drag};
 use crate::escape_menu::{self, EscapeMenu};
 use crate::grasp::Hands;
-use crate::kinds::Kinds;
+use crate::kinds::{self, Kinds};
 use crate::map_zoom::MapZoom;
 use crate::net::api::{Gesture, LegalSelection, PieceOnBoard, Position, Selections};
 use crate::net::session::Problem;
@@ -100,6 +100,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Arriving<'a> {
     pub piece: Option<&'a str>,
+    /// Its color word, where the server says it: else it is in the color the player places it in.
+    pub color: Option<&'a str>,
     pub from: Option<&'a str>,
     pub aimed: bool,
 }
@@ -375,6 +377,7 @@ impl Turn {
         }
         (s.to.as_deref() == Some(cell)).then(|| Arriving {
             piece: self.piece_put_down(s),
+            color: self.kinds.color_put_down(s),
             from: s.from.as_deref(),
             aimed: false,
         })
@@ -935,6 +938,9 @@ impl Turn {
             if click + 1 != rest.len() || o.from.is_some() || o.to.is_none() || self.in_a_menu(o) {
                 return None;
             }
+            if kinds::brings_nothing(o) {
+                return None;
+            }
             if before.is_some_and(|b| b != &rest[..click]) {
                 return None;
             }
@@ -1130,6 +1136,9 @@ impl Turn {
             if other.piece != out.piece {
                 out.piece = None;
             }
+            if other.color != out.color {
+                out.color = None;
+            }
             if other.from != out.from {
                 out.from = None;
             }
@@ -1140,10 +1149,13 @@ impl Turn {
 
     /// Whether a selection puts a piece down that the board is to show before the move is sent:
     /// not one that gives a piece up, nor one done with a piece where it stands (it goes onto a
-    /// post there: `LegalSelection::stays`), nor one of an action the look says is not shown
-    /// (`unseen`).
+    /// post there: `LegalSelection::stays`), nor one the server says brings nothing, nor one of an
+    /// action the look says is not shown (`unseen`).
     fn puts(&self, s: &LegalSelection) -> bool {
-        !self.gives_up(s) && !s.stays() && !self.unseen.contains(&s.action)
+        !self.gives_up(s)
+            && !s.stays()
+            && !kinds::brings_nothing(s)
+            && !self.unseen.contains(&s.action)
     }
 
     /// The position after the selections made, as the server previews it, while any are and
@@ -2964,6 +2976,7 @@ mod tests {
             gestures: gestures.iter().map(|(k, v)| g(k, v)).collect(),
             captures: Vec::new(),
             converts_to: Default::default(),
+            puts: None,
             path: Vec::new(),
         }
     }
@@ -3422,6 +3435,7 @@ mod tests {
             t.arriving("a2"),
             Some(Arriving {
                 piece: None,
+                color: None,
                 from: Some("a1"),
                 aimed: false,
             })

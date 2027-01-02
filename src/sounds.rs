@@ -719,6 +719,7 @@ mod tests {
                 .collect(),
             captures: Vec::new(),
             converts_to: Default::default(),
+            puts: None,
             path: Vec::new(),
         };
         let mut turn = Turn::new(1);

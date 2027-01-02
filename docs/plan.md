@@ -5519,7 +5519,7 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     models, a name without one is logged once a run as a warning, with the game. **A piece that is on the board is
     drawn all the same**, as the stone, with that warning: it is there, and not to see it is worse than to see it as
     something plain. What was turned down: each look listing the names that are no pieces (one forgotten is a stone
-    again). To come, with Bingle: the API saying what a selection puts down, so that none of this is guessed.
+    again). Since then the API says it (59).
 58. **A file of every frame, for finding the slow ones** (2027-01-01, #392). `--telemetry FILE` writes what each frame
     took, had and spent in each pass, and ends with a summary that names the worst frames and what took longer in
     them than usual. **JSON, an object a line, and not CSV**: the passes differ from run to run and with the settings,
@@ -5531,3 +5531,12 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     timed too**, which the issue did not ask for: a frame that is slow with every pass as quick as ever would
     otherwise say nothing of why. Frames under a loading screen are written and left out of the summary, whose
     worst would all be theirs.
+59. **What arrives by a selection is the server's to say** (2027-01-01; API 1.56, Bingle's ADR 0189). A selection's
+    `puts` lists the pieces that stand on a position after it and did not before, each with its color, so a card that
+    brings a creature shows that creature under the pointer and one that brings nothing shows nothing, with no word
+    of either in a look. `Kinds::put_down` goes by it for a selection that moves nothing, and the piece is drawn in
+    **the color the server says**: what a player brings may be another's, or nobody's. **Of one that moves a piece,
+    that piece is still shown as it is where it starts**: what it turns into there is seen once the move is played,
+    as before. Of several that arrive at one place, one is shown: the one the selection names, else the first. From an
+    older server, which says nothing, all is as 57 has it, so `API_VERSION` stays. The test of what random games put
+    down takes `puts` too, and the list of names that show nothing is only for what is not said.

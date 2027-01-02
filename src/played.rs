@@ -3,10 +3,12 @@
 //! here, in `tests/fixtures/played/selections.json`; `scripts/played.sh` makes it again. What a selection puts down
 //! is `kinds.rs`'s to say, as it is in a game.
 //!
-//! Beside it, `names.toml` has the names each game uses in place of a kind of piece and that show nothing: a card's
-//! or an ability's, a tile's. A name that is neither drawn nor there fails: it is a piece the look left out, or a
-//! choice whose piece the look should name (`ActionIcon::pieces`), or one more name for the list. A game's id or a
-//! name there that ends in `*` stands for all that begin so.
+//! Where the server says what arrives by a selection (`puts`), each kind of that is to be drawn. Where it does not,
+//! the name the selection has is taken for it, and `names.toml`, beside the other file, has the names each game
+//! uses in place of a kind of piece and that show nothing: a card's or an ability's, a tile's. A name that is
+//! neither drawn nor there fails: it is a piece the look left out, or a choice whose piece the look should name
+//! (`ActionIcon::pieces`), or one more name for the list. A game's id or a name there that ends in `*` stands for
+//! all that begin so.
 //!
 //! The private overlay's games are played the same way, with its looks in `BINGLE3D_PRIVATE_DIR` and the two files
 //! in the folder [`PLAYED_DIR_VAR`] names; neither is ever put here.
@@ -46,6 +48,9 @@ struct Offer {
     to: bool,
     /// The values of its gestures that choose no position.
     choices: Vec<String>,
+    /// The kinds of piece that arrived by it, at any of the places it was made: none when nothing did, and absent
+    /// where the server does not say.
+    puts: Option<Vec<String>>,
 }
 
 /// The names that show nothing, by game.
@@ -93,6 +98,16 @@ fn undrawn(played: &Played, looks: &Appearances, names: &Names) -> Vec<String> {
         };
         let kinds = Kinds::of(&info, Some(look));
         for offer in game.selections.iter().filter(|o| o.to && !o.from) {
+            // What the server says arrives is drawn, each of it; only where it does not say does a name count.
+            if let Some(puts) = &offer.puts {
+                for kind in puts.iter().filter(|kind| !kinds.draws(kind)) {
+                    out.insert(format!(
+                        "{id}: {:?} puts down {kind:?}, which its look does not draw",
+                        offer.action
+                    ));
+                }
+                continue;
+            }
             let Some(name) = &offer.piece else {
                 continue;
             };
@@ -171,6 +186,9 @@ fn what_a_look_does_not_draw_is_told() {
             { "action": "cast", "piece": "curse", "to": true, "choices": ["curse"] },
             { "action": "cast", "piece": "bless", "to": true, "choices": ["bless"] },
             { "action": "cast", "piece": "ward.ogre", "to": true, "choices": ["ward.ogre"] },
+            { "action": "raise", "piece": "chant", "to": true, "puts": ["imp"] },
+            { "action": "raise", "piece": "song", "to": true, "puts": ["imp", "troll"] },
+            { "action": "calm", "piece": "hush", "to": true, "puts": [] },
             { "action": "pass" }
         ]},
         "no-look": { "pieces": [], "selections": [{ "piece": "x", "to": true }] }
@@ -185,7 +203,8 @@ fn what_a_look_does_not_draw_is_told() {
         undrawn(&played, &Appearances(vec![look]), &names),
         [
             "made-up~big: \"cast\" puts down \"curse\", which its look does not draw",
-            "made-up~big: \"place\" puts down \"ogre\", which its look does not draw"
+            "made-up~big: \"place\" puts down \"ogre\", which its look does not draw",
+            "made-up~big: \"raise\" puts down \"troll\", which its look does not draw"
         ]
     );
 }

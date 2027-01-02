@@ -1,73 +1,73 @@
 {
-  "engine": "0.194.8",
+  "engine": "0.197.0",
   "games": {
     "amazons": {
       "pieces": ["arrow","queen"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"swap","choices":["swap"]}
+        {"action":"move","from":true,"to":true,"puts":["arrow","queen"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "amazons-6": {
       "pieces": ["arrow","queen"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"swap","choices":["swap"]}
+        {"action":"move","from":true,"to":true,"puts":["arrow","queen"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "blooms": {
       "pieces": ["black","blue","red","yellow"],
       "selections": [
-        {"action":"done","choices":["done"]},
-        {"action":"place","piece":"black","to":true,"choices":["black"]},
-        {"action":"place","piece":"blue","to":true,"choices":["blue"]},
-        {"action":"place","piece":"red","to":true,"choices":["red"]},
-        {"action":"place","piece":"yellow","to":true,"choices":["yellow"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"place","piece":"black","to":true,"choices":["black"],"puts":["black"]},
+        {"action":"place","piece":"blue","to":true,"choices":["blue"],"puts":["blue"]},
+        {"action":"place","piece":"red","to":true,"choices":["red"],"puts":["red"]},
+        {"action":"place","piece":"yellow","to":true,"choices":["yellow"],"puts":["yellow"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "blooms-10": {
       "pieces": ["black","blue","red","yellow"],
       "selections": [
-        {"action":"done","choices":["done"]},
-        {"action":"place","piece":"black","to":true,"choices":["black"]},
-        {"action":"place","piece":"blue","to":true,"choices":["blue"]},
-        {"action":"place","piece":"red","to":true,"choices":["red"]},
-        {"action":"place","piece":"yellow","to":true,"choices":["yellow"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"place","piece":"black","to":true,"choices":["black"],"puts":["black"]},
+        {"action":"place","piece":"blue","to":true,"choices":["blue"],"puts":["blue"]},
+        {"action":"place","piece":"red","to":true,"choices":["red"],"puts":["red"]},
+        {"action":"place","piece":"yellow","to":true,"choices":["yellow"],"puts":["yellow"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "blooms-4": {
       "pieces": ["black","blue","red","yellow"],
       "selections": [
-        {"action":"done","choices":["done"]},
-        {"action":"place","piece":"black","to":true,"choices":["black"]},
-        {"action":"place","piece":"blue","to":true,"choices":["blue"]},
-        {"action":"place","piece":"red","to":true,"choices":["red"]},
-        {"action":"place","piece":"yellow","to":true,"choices":["yellow"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"place","piece":"black","to":true,"choices":["black"],"puts":["black"]},
+        {"action":"place","piece":"blue","to":true,"choices":["blue"],"puts":["blue"]},
+        {"action":"place","piece":"red","to":true,"choices":["red"],"puts":["red"]},
+        {"action":"place","piece":"yellow","to":true,"choices":["yellow"],"puts":["yellow"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "blooms-6": {
       "pieces": ["black","blue","red","yellow"],
       "selections": [
-        {"action":"done","choices":["done"]},
-        {"action":"place","piece":"black","to":true,"choices":["black"]},
-        {"action":"place","piece":"blue","to":true,"choices":["blue"]},
-        {"action":"place","piece":"red","to":true,"choices":["red"]},
-        {"action":"place","piece":"yellow","to":true,"choices":["yellow"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"place","piece":"black","to":true,"choices":["black"],"puts":["black"]},
+        {"action":"place","piece":"blue","to":true,"choices":["blue"],"puts":["blue"]},
+        {"action":"place","piece":"red","to":true,"choices":["red"],"puts":["red"]},
+        {"action":"place","piece":"yellow","to":true,"choices":["yellow"],"puts":["yellow"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "blooms-8": {
       "pieces": ["black","blue","red","yellow"],
       "selections": [
-        {"action":"done","choices":["done"]},
-        {"action":"place","piece":"black","to":true,"choices":["black"]},
-        {"action":"place","piece":"blue","to":true,"choices":["blue"]},
-        {"action":"place","piece":"red","to":true,"choices":["red"]},
-        {"action":"place","piece":"yellow","to":true,"choices":["yellow"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"place","piece":"black","to":true,"choices":["black"],"puts":["black"]},
+        {"action":"place","piece":"blue","to":true,"choices":["blue"],"puts":["blue"]},
+        {"action":"place","piece":"red","to":true,"choices":["red"],"puts":["red"]},
+        {"action":"place","piece":"yellow","to":true,"choices":["yellow"],"puts":["yellow"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "bowling-solitaire": {
@@ -152,7 +152,6 @@
         {"action":"move","piece":"c+f+g@2","choices":["pin-c","pin-f","pin-g","ball-2"]},
         {"action":"move","piece":"c+f+g@3","choices":["pin-c","pin-f","pin-g","ball-3"]},
         {"action":"move","piece":"c+f+h@1","choices":["pin-c","pin-f","pin-h","ball-1"]},
-        {"action":"move","piece":"c+f+h@2","choices":["pin-c","pin-f","pin-h","ball-2"]},
         {"action":"move","piece":"c+f+h@3","choices":["pin-c","pin-f","pin-h","ball-3"]},
         {"action":"move","piece":"c+f+i@1","choices":["pin-c","pin-f","pin-i","ball-1"]},
         {"action":"move","piece":"c+f+i@2","choices":["pin-c","pin-f","pin-i","ball-2"]},
@@ -231,7 +230,6 @@
         {"action":"move","piece":"f+i@2","choices":["pin-f","pin-i","ball-2"]},
         {"action":"move","piece":"f+i@3","choices":["pin-f","pin-i","ball-3"]},
         {"action":"move","piece":"f@1","choices":["pin-f","ball-1"]},
-        {"action":"move","piece":"f@2","choices":["pin-f","ball-2"]},
         {"action":"move","piece":"f@3","choices":["pin-f","ball-3"]},
         {"action":"move","piece":"g+h+i@1","choices":["pin-g","pin-h","pin-i","ball-1"]},
         {"action":"move","piece":"g+h+i@2","choices":["pin-g","pin-h","pin-i","ball-2"]},
@@ -271,198 +269,197 @@
     "brandubh": {
       "pieces": ["attacker","defender","king"],
       "selections": [
-        {"action":"move-king","from":true,"to":true},
-        {"action":"move","from":true,"to":true}
+        {"action":"move-king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","from":true,"to":true,"puts":["attacker"]}
       ]
     },
     "breakthrough": {
       "pieces": ["pawn"],
       "selections": [
-        {"action":"advance","from":true,"to":true},
-        {"action":"diagonal","from":true,"to":true}
+        {"action":"advance","from":true,"to":true,"puts":["pawn"]},
+        {"action":"diagonal","from":true,"to":true,"puts":["pawn"]}
       ]
     },
     "chess": {
       "pieces": ["bishop","king","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"]},
-        {"action":"castle","piece":"king","from":true,"to":true},
-        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"]},
-        {"action":"move","piece":"bishop","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"knight","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"queen","from":true,"to":true},
-        {"action":"move","piece":"rook","from":true,"to":true},
-        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"]},
-        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"]}
+        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"castle","piece":"king","from":true,"to":true,"puts":["king","rook"]},
+        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"puts":["bishop"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"puts":["rook"]},
+        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"],"puts":["rook"]}
       ]
     },
     "chess-960": {
       "pieces": ["bishop","king","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"]},
-        {"action":"castle","piece":"king","from":true,"to":true},
-        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"]},
-        {"action":"move","piece":"bishop","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"knight","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"queen","from":true,"to":true},
-        {"action":"move","piece":"rook","from":true,"to":true},
-        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"]},
-        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"]}
+        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"castle","piece":"king","from":true,"to":true,"puts":["king","rook"]},
+        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"puts":["bishop"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"puts":["rook"]},
+        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"],"puts":["rook"]}
       ]
     },
     "chess-alice": {
       "pieces": ["bishop","king","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"]},
-        {"action":"castle","piece":"king","from":true,"to":true},
-        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"]},
-        {"action":"move","piece":"bishop","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"knight","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"queen","from":true,"to":true},
-        {"action":"move","piece":"rook","from":true,"to":true},
-        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"]},
-        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"]}
+        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"castle","piece":"king","from":true,"to":true,"puts":["king","rook"]},
+        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"puts":["bishop"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"puts":["rook"]},
+        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"],"puts":["rook"]}
       ]
     },
     "chess-antichess": {
       "pieces": ["bishop","king","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"]},
-        {"action":"king","piece":"pawn","from":true,"to":true,"choices":["king"]},
-        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"]},
-        {"action":"move","piece":"bishop","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"knight","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"queen","from":true,"to":true},
-        {"action":"move","piece":"rook","from":true,"to":true},
-        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"]},
-        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"]}
+        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"king","piece":"pawn","from":true,"to":true,"choices":["king"],"puts":["king"]},
+        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"puts":["bishop"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"puts":["rook"]},
+        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"],"puts":["rook"]}
       ]
     },
     "chess-atomic": {
       "pieces": ["bishop","king","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"]},
-        {"action":"castle","piece":"king","from":true,"to":true},
-        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"]},
-        {"action":"move","piece":"bishop","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"knight","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"queen","from":true,"to":true},
-        {"action":"move","piece":"rook","from":true,"to":true},
-        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"]},
-        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"]}
+        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"castle","piece":"king","from":true,"to":true,"puts":["king","rook"]},
+        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"puts":["bishop"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"puts":["rook"]},
+        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"],"puts":["rook"]}
       ]
     },
     "chess-crazyhouse": {
       "pieces": ["bishop","king","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"]},
-        {"action":"castle","piece":"king","from":true,"to":true},
-        {"action":"drop","piece":"bishop","to":true,"choices":["bishop"]},
-        {"action":"drop","piece":"knight","to":true,"choices":["knight"]},
-        {"action":"drop","piece":"pawn","to":true,"choices":["pawn"]},
-        {"action":"drop","piece":"queen","to":true,"choices":["queen"]},
-        {"action":"drop","piece":"rook","to":true,"choices":["rook"]},
-        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"]},
-        {"action":"move","piece":"bishop","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"knight","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"queen","from":true,"to":true},
-        {"action":"move","piece":"rook","from":true,"to":true},
-        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"]},
-        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"]}
+        {"action":"bishop","piece":"pawn","from":true,"to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"castle","piece":"king","from":true,"to":true,"puts":["king","rook"]},
+        {"action":"drop","piece":"bishop","to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"drop","piece":"knight","to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"drop","piece":"pawn","to":true,"choices":["pawn"],"puts":["pawn"]},
+        {"action":"drop","piece":"queen","to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"drop","piece":"rook","to":true,"choices":["rook"],"puts":["rook"]},
+        {"action":"knight","piece":"pawn","from":true,"to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"puts":["bishop"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"puts":["rook"]},
+        {"action":"queen","piece":"pawn","from":true,"to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"rook","piece":"pawn","from":true,"to":true,"choices":["rook"],"puts":["rook"]}
       ]
     },
     "chess-harvest": {
       "pieces": ["gravestone","reaper"],
       "selections": [
-        {"action":"drop","piece":"reaper","to":true},
-        {"action":"move","piece":"reaper","from":true,"to":true}
+        {"action":"drop","piece":"reaper","to":true,"puts":["reaper"]},
+        {"action":"move","piece":"reaper","from":true,"to":true,"puts":["reaper"]}
       ]
     },
     "courtfall-1.0.0": {
       "pieces": ["bishop","knight","pawn","queen","rook"],
       "selections": [
-        {"action":"activate","piece":"bishop","from":true,"choices":["activate"]},
-        {"action":"activate","piece":"knight","from":true,"choices":["activate"]},
-        {"action":"activate","piece":"pawn","from":true,"choices":["activate"]},
-        {"action":"activate","piece":"queen","from":true,"choices":["activate"]},
-        {"action":"activate","piece":"rook","from":true,"choices":["activate"]},
-        {"action":"clear","choices":["clear"]},
-        {"action":"court","piece":"bastion","choices":["court-bastion"]},
-        {"action":"court","piece":"cinder","choices":["court-cinder"]},
-        {"action":"court","piece":"gale","choices":["court-gale"]},
-        {"action":"court","piece":"stone","choices":["court-stone"]},
-        {"action":"court","piece":"veiled","choices":["court-veiled"]},
-        {"action":"deploy","piece":"bishop","to":true,"choices":["bishop"]},
-        {"action":"deploy","piece":"knight","to":true,"choices":["knight"]},
-        {"action":"deploy","piece":"pawn","to":true,"choices":["pawn"]},
-        {"action":"deploy","piece":"queen","to":true,"choices":["queen"]},
-        {"action":"deploy","piece":"rook","to":true,"choices":["rook"]},
-        {"action":"done","choices":["done"]},
-        {"action":"end","choices":["end"]},
-        {"action":"exert","piece":"bishop","from":true,"choices":["exert"]},
-        {"action":"exert","piece":"knight","from":true,"choices":["exert"]},
-        {"action":"exert","piece":"pawn","from":true,"choices":["exert"]},
-        {"action":"exert","piece":"queen","from":true,"choices":["exert"]},
-        {"action":"exert","piece":"rook","from":true,"choices":["exert"]},
-        {"action":"keep","choices":["keep"]},
-        {"action":"move","piece":"bishop","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"knight","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"pawn","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"queen","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"rook","from":true,"to":true,"choices":["move"]},
-        {"action":"push","from":true,"choices":["edge-E"]},
-        {"action":"push","from":true,"choices":["edge-NE"]},
-        {"action":"push","from":true,"choices":["edge-NW"]},
-        {"action":"push","from":true,"choices":["edge-SE"]},
-        {"action":"push","from":true,"choices":["edge-SW"]},
-        {"action":"push","from":true,"choices":["edge-W"]},
-        {"action":"push","from":true,"to":true,"choices":["push"]},
-        {"action":"recover","piece":"bishop","from":true,"choices":["recover"]},
-        {"action":"recover","piece":"knight","from":true,"choices":["recover"]},
-        {"action":"recover","piece":"pawn","from":true,"choices":["recover"]},
-        {"action":"recover","piece":"queen","from":true,"choices":["recover"]},
-        {"action":"recover","piece":"rook","from":true,"choices":["recover"]},
+        {"action":"activate","piece":"bishop","from":true,"choices":["activate"],"puts":[]},
+        {"action":"activate","piece":"knight","from":true,"choices":["activate"],"puts":[]},
+        {"action":"activate","piece":"pawn","from":true,"choices":["activate"],"puts":[]},
+        {"action":"activate","piece":"queen","from":true,"choices":["activate"],"puts":[]},
+        {"action":"activate","piece":"rook","from":true,"choices":["activate"],"puts":[]},
+        {"action":"clear","choices":["clear"],"puts":[]},
+        {"action":"court","piece":"bastion","choices":["court-bastion"],"puts":[]},
+        {"action":"court","piece":"cinder","choices":["court-cinder"],"puts":[]},
+        {"action":"court","piece":"gale","choices":["court-gale"],"puts":[]},
+        {"action":"court","piece":"stone","choices":["court-stone"],"puts":[]},
+        {"action":"court","piece":"veiled","choices":["court-veiled"],"puts":[]},
+        {"action":"deploy","piece":"bishop","to":true,"choices":["bishop"],"puts":["bishop"]},
+        {"action":"deploy","piece":"knight","to":true,"choices":["knight"],"puts":["knight"]},
+        {"action":"deploy","piece":"pawn","to":true,"choices":["pawn"],"puts":["pawn"]},
+        {"action":"deploy","piece":"queen","to":true,"choices":["queen"],"puts":["queen"]},
+        {"action":"deploy","piece":"rook","to":true,"choices":["rook"],"puts":["rook"]},
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"end","choices":["end"],"puts":[]},
+        {"action":"exert","piece":"bishop","from":true,"choices":["exert"],"puts":[]},
+        {"action":"exert","piece":"knight","from":true,"choices":["exert"],"puts":[]},
+        {"action":"exert","piece":"pawn","from":true,"choices":["exert"],"puts":[]},
+        {"action":"exert","piece":"queen","from":true,"choices":["exert"],"puts":[]},
+        {"action":"exert","piece":"rook","from":true,"choices":["exert"],"puts":[]},
+        {"action":"keep","choices":["keep"],"puts":["knight","queen","rook"]},
+        {"action":"move","piece":"bishop","from":true,"to":true,"choices":["move"],"puts":["bishop"]},
+        {"action":"move","piece":"knight","from":true,"to":true,"choices":["move"],"puts":["knight"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"choices":["move"],"puts":["pawn"]},
+        {"action":"move","piece":"queen","from":true,"to":true,"choices":["move"],"puts":["queen"]},
+        {"action":"move","piece":"rook","from":true,"to":true,"choices":["move"],"puts":["rook"]},
+        {"action":"push","from":true,"choices":["edge-E"],"puts":["bishop"]},
+        {"action":"push","from":true,"choices":["edge-NE"],"puts":[]},
+        {"action":"push","from":true,"choices":["edge-NW"],"puts":[]},
+        {"action":"push","from":true,"choices":["edge-SE"],"puts":["bishop"]},
+        {"action":"push","from":true,"choices":["edge-SW"],"puts":[]},
+        {"action":"push","from":true,"choices":["edge-W"],"puts":[]},
+        {"action":"push","from":true,"to":true,"choices":["push"],"puts":["bishop","knight","pawn","queen","rook"]},
+        {"action":"recover","piece":"bishop","from":true,"choices":["recover"],"puts":[]},
+        {"action":"recover","piece":"knight","from":true,"choices":["recover"],"puts":[]},
+        {"action":"recover","piece":"pawn","from":true,"choices":["recover"],"puts":[]},
+        {"action":"recover","piece":"queen","from":true,"choices":["recover"],"puts":[]},
+        {"action":"recover","piece":"rook","from":true,"choices":["recover"],"puts":[]},
         {"action":"reroll","choices":["reroll"]},
         {"action":"respond","choices":["respond"]},
-        {"action":"rouse","piece":"bishop","from":true,"choices":["rouse"]},
-        {"action":"rouse","piece":"pawn","from":true,"choices":["rouse"]},
-        {"action":"rouse","piece":"queen","from":true,"choices":["rouse"]},
-        {"action":"rouse","piece":"rook","from":true,"choices":["rouse"]},
-        {"action":"seize","choices":["seize"]},
-        {"action":"shift","piece":"knight","from":true,"to":true,"choices":["shift"]},
+        {"action":"rouse","piece":"knight","from":true,"choices":["rouse"],"puts":[]},
+        {"action":"rouse","piece":"pawn","from":true,"choices":["rouse"],"puts":[]},
+        {"action":"rouse","piece":"queen","from":true,"choices":["rouse"],"puts":[]},
+        {"action":"seize","choices":["seize"],"puts":[]},
+        {"action":"shift","piece":"knight","from":true,"to":true,"choices":["shift"],"puts":["knight"]},
         {"action":"shoot","piece":"bishop","from":true,"to":true,"choices":["shoot"]},
-        {"action":"shove","piece":"bishop","from":true,"to":true,"choices":["shove"]},
-        {"action":"shove","piece":"knight","from":true,"to":true,"choices":["shove"]},
-        {"action":"shove","piece":"pawn","from":true,"to":true,"choices":["shove"]},
-        {"action":"shove","piece":"queen","from":true,"to":true,"choices":["shove"]},
-        {"action":"shove","piece":"rook","from":true,"to":true,"choices":["shove"]},
-        {"action":"stay","choices":["stay"]},
-        {"action":"strike","piece":"bishop","from":true,"to":true,"choices":["strike"]},
-        {"action":"strike","piece":"knight","from":true,"to":true,"choices":["strike"]},
-        {"action":"strike","piece":"pawn","from":true,"to":true,"choices":["strike"]},
-        {"action":"strike","piece":"queen","from":true,"to":true,"choices":["strike"]},
-        {"action":"strike","piece":"rook","from":true,"to":true,"choices":["strike"]},
-        {"action":"surge","piece":"bishop","from":true,"to":true,"choices":["surge"]},
-        {"action":"surge","piece":"knight","from":true,"to":true,"choices":["surge"]},
-        {"action":"surge","piece":"pawn","from":true,"to":true,"choices":["surge"]},
-        {"action":"surge","piece":"queen","from":true,"to":true,"choices":["surge"]},
-        {"action":"surge","piece":"rook","from":true,"to":true,"choices":["surge"]},
-        {"action":"tiles","from":true,"to":true,"choices":["tiles"]},
-        {"action":"tile","piece":"blue","to":true,"choices":["tile-blue"]},
-        {"action":"tile","piece":"green","to":true,"choices":["tile-green"]},
-        {"action":"tile","piece":"red","to":true,"choices":["tile-red"]}
+        {"action":"shove","piece":"bishop","from":true,"to":true,"choices":["shove"],"puts":["knight"]},
+        {"action":"shove","piece":"knight","from":true,"to":true,"choices":["shove"],"puts":["knight","pawn","queen","rook"]},
+        {"action":"shove","piece":"pawn","from":true,"to":true,"choices":["shove"],"puts":["knight","queen"]},
+        {"action":"shove","piece":"queen","from":true,"to":true,"choices":["shove"],"puts":["bishop","knight","pawn","queen","rook"]},
+        {"action":"shove","piece":"rook","from":true,"to":true,"choices":["shove"],"puts":["knight"]},
+        {"action":"stay","choices":["stay"],"puts":[]},
+        {"action":"strike","piece":"bishop","from":true,"to":true,"choices":["strike"],"puts":[]},
+        {"action":"strike","piece":"knight","from":true,"to":true,"choices":["strike"],"puts":[]},
+        {"action":"strike","piece":"pawn","from":true,"to":true,"choices":["strike"],"puts":[]},
+        {"action":"strike","piece":"queen","from":true,"to":true,"choices":["strike"],"puts":[]},
+        {"action":"strike","piece":"rook","from":true,"to":true,"choices":["strike"],"puts":[]},
+        {"action":"surge","piece":"bishop","from":true,"to":true,"choices":["surge"],"puts":["bishop"]},
+        {"action":"surge","piece":"knight","from":true,"to":true,"choices":["surge"],"puts":["knight"]},
+        {"action":"surge","piece":"pawn","from":true,"to":true,"choices":["surge"],"puts":["pawn"]},
+        {"action":"surge","piece":"queen","from":true,"to":true,"choices":["surge"],"puts":["queen"]},
+        {"action":"surge","piece":"rook","from":true,"to":true,"choices":["surge"],"puts":["rook"]},
+        {"action":"tiles","from":true,"to":true,"choices":["tiles"],"puts":[]},
+        {"action":"tile","piece":"blue","to":true,"choices":["tile-blue"],"puts":[]},
+        {"action":"tile","piece":"green","to":true,"choices":["tile-green"],"puts":[]},
+        {"action":"tile","piece":"red","to":true,"choices":["tile-red"],"puts":[]}
       ]
     },
     "courtfall-1.0.0~arena": {
@@ -473,379 +470,379 @@
     "draughts": {
       "pieces": ["king","man"],
       "selections": [
-        {"action":"jump","from":true,"to":true},
-        {"action":"step","from":true,"to":true}
+        {"action":"jump","from":true,"to":true,"puts":["king","man"]},
+        {"action":"step","from":true,"to":true,"puts":["man"]}
       ]
     },
     "fendo": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"add","to":true,"choices":["add"]},
-        {"action":"move","piece":"e","from":true,"to":true,"choices":["fence-e"]},
-        {"action":"move","piece":"n","from":true,"to":true,"choices":["fence-n"]},
-        {"action":"move","piece":"s","from":true,"to":true,"choices":["fence-s"]},
-        {"action":"move","piece":"w","from":true,"to":true,"choices":["fence-w"]}
+        {"action":"add","to":true,"choices":["add"],"puts":["piece"]},
+        {"action":"move","piece":"e","from":true,"to":true,"choices":["fence-e"],"puts":["piece"]},
+        {"action":"move","piece":"n","from":true,"to":true,"choices":["fence-n"],"puts":["piece"]},
+        {"action":"move","piece":"s","from":true,"to":true,"choices":["fence-s"],"puts":["piece"]},
+        {"action":"move","piece":"w","from":true,"to":true,"choices":["fence-w"],"puts":["piece"]}
       ]
     },
     "fendo-11": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"add","to":true,"choices":["add"]},
-        {"action":"move","piece":"e","from":true,"to":true,"choices":["fence-e"]},
-        {"action":"move","piece":"n","from":true,"to":true,"choices":["fence-n"]},
-        {"action":"move","piece":"s","from":true,"to":true,"choices":["fence-s"]},
-        {"action":"move","piece":"w","from":true,"to":true,"choices":["fence-w"]}
+        {"action":"add","to":true,"choices":["add"],"puts":["piece"]},
+        {"action":"move","piece":"e","from":true,"to":true,"choices":["fence-e"],"puts":["piece"]},
+        {"action":"move","piece":"n","from":true,"to":true,"choices":["fence-n"],"puts":["piece"]},
+        {"action":"move","piece":"s","from":true,"to":true,"choices":["fence-s"],"puts":["piece"]},
+        {"action":"move","piece":"w","from":true,"to":true,"choices":["fence-w"],"puts":["piece"]}
       ]
     },
     "fendo-9": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"add","to":true,"choices":["add"]},
-        {"action":"move","piece":"e","from":true,"to":true,"choices":["fence-e"]},
-        {"action":"move","piece":"n","from":true,"to":true,"choices":["fence-n"]},
-        {"action":"move","piece":"s","from":true,"to":true,"choices":["fence-s"]},
-        {"action":"move","piece":"w","from":true,"to":true,"choices":["fence-w"]}
+        {"action":"add","to":true,"choices":["add"],"puts":["piece"]},
+        {"action":"move","piece":"e","from":true,"to":true,"choices":["fence-e"],"puts":["piece"]},
+        {"action":"move","piece":"n","from":true,"to":true,"choices":["fence-n"],"puts":["piece"]},
+        {"action":"move","piece":"s","from":true,"to":true,"choices":["fence-s"],"puts":["piece"]},
+        {"action":"move","piece":"w","from":true,"to":true,"choices":["fence-w"],"puts":["piece"]}
       ]
     },
     "fist": {
       "pieces": ["ace","blue","king","mage","pawn","yellow"],
       "selections": [
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","capture","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","convert","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","end"]},
-        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","capture","capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","capture","spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","spare","capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","spare","spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","capture","capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","capture","spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","spare","capture","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","spare","end"]},
-        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","spare","spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","capture","capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","capture","spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","spare","capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","spare","spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","capture","capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","capture","spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","spare","capture","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","spare","end"]},
-        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","capture","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","capture","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","spare","capture","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","spare","end"]},
-        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","spare","spare","end"]},
-        {"action":"move","piece":"ace","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"blue","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"king","from":true,"to":true},
-        {"action":"move","piece":"king","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"mage","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"pawn","from":true,"to":true},
-        {"action":"move","piece":"pawn","from":true,"to":true,"choices":["move"]},
-        {"action":"move","piece":"yellow","from":true,"to":true},
-        {"action":"move","piece":"yellow","from":true,"to":true,"choices":["move"]}
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","capture","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","convert","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["capture","spare","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","capture","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","convert","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["convert","spare","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","capture","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","convert","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","capture","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","convert","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"ace","from":true,"to":true,"choices":["spare","spare","spare","end"],"puts":["ace"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","capture","capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","capture","spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","spare","capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["capture","spare","spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","capture","capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","capture","spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","spare","capture","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"blue","from":true,"to":true,"choices":["spare","spare","spare","end"],"puts":["blue"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","capture","capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","capture","spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","spare","capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["capture","spare","spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","capture","capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","capture","spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","spare","capture","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"mage","from":true,"to":true,"choices":["spare","spare","spare","end"],"puts":["mage"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","capture","spare","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["capture","spare","spare","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","capture","spare","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","capture","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","capture","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","spare","capture","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","spare","end"],"puts":["pawn"]},
+        {"action":"jump","piece":"pawn","from":true,"to":true,"choices":["spare","spare","spare","spare","end"],"puts":["pawn"]},
+        {"action":"move","piece":"ace","from":true,"to":true,"choices":["move"],"puts":["ace"]},
+        {"action":"move","piece":"blue","from":true,"to":true,"choices":["move"],"puts":["blue"]},
+        {"action":"move","piece":"king","from":true,"to":true,"puts":["king"]},
+        {"action":"move","piece":"king","from":true,"to":true,"choices":["move"],"puts":["king"]},
+        {"action":"move","piece":"mage","from":true,"to":true,"choices":["move"],"puts":["mage"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"puts":["pawn"]},
+        {"action":"move","piece":"pawn","from":true,"to":true,"choices":["move"],"puts":["pawn"]},
+        {"action":"move","piece":"yellow","from":true,"to":true,"puts":["yellow"]},
+        {"action":"move","piece":"yellow","from":true,"to":true,"choices":["move"],"puts":["yellow"]}
       ]
     },
     "go-13x13": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"pass","choices":["pass"]},
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]}
+        {"action":"pass","choices":["pass"],"puts":[]},
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]}
       ]
     },
     "go-19x19": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"pass","choices":["pass"]},
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]}
+        {"action":"pass","choices":["pass"],"puts":[]},
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]}
       ]
     },
     "go-9x9": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"pass","choices":["pass"]},
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]}
+        {"action":"pass","choices":["pass"],"puts":[]},
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]}
       ]
     },
     "gomoku": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "havannah-10": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"place","piece":"piece","to":true,"choices":["piece"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"piece","to":true,"choices":["piece"],"puts":["piece"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "havannah-4": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"place","piece":"piece","to":true,"choices":["piece"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"piece","to":true,"choices":["piece"],"puts":["piece"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "havannah-6": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"place","piece":"piece","to":true,"choices":["piece"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"piece","to":true,"choices":["piece"],"puts":["piece"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "havannah-8": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"place","piece":"piece","to":true,"choices":["piece"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"piece","to":true,"choices":["piece"],"puts":["piece"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-11": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-13": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-15": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-17": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-19": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-7": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "hex-9": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "meridians": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true}
+        {"action":"place","piece":"stone","to":true,"puts":["stone"]}
       ]
     },
     "meridians-5": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true}
+        {"action":"place","piece":"stone","to":true,"puts":["stone"]}
       ]
     },
     "meridians-7": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true}
+        {"action":"place","piece":"stone","to":true,"puts":["stone"]}
       ]
     },
     "mycelium-1.0.0": {
       "pieces": ["black","green"],
       "selections": [
-        {"action":"done","choices":["done"]},
-        {"action":"hyphae","to":true},
-        {"action":"hyphae","from":true,"to":true},
-        {"action":"place","piece":"black","to":true,"choices":["black"]},
-        {"action":"place","piece":"green","to":true,"choices":["green"]},
-        {"action":"spore","from":true,"to":true}
+        {"action":"done","choices":["done"],"puts":[]},
+        {"action":"hyphae","to":true,"puts":["black","green"]},
+        {"action":"hyphae","from":true,"to":true,"puts":["black","green"]},
+        {"action":"place","piece":"black","to":true,"choices":["black"],"puts":["black"]},
+        {"action":"place","piece":"green","to":true,"choices":["green"],"puts":["green"]},
+        {"action":"spore","from":true,"to":true,"puts":["black","green"]}
       ]
     },
     "othello": {
       "pieces": ["disc"],
       "selections": [
-        {"action":"place","piece":"disc","to":true,"choices":["disc"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"disc","to":true,"choices":["disc"],"puts":["disc"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "pente": {
       "pieces": ["stone"],
       "selections": [
-        {"action":"place","piece":"stone","to":true,"choices":["stone"]},
-        {"action":"swap","choices":["swap"]}
+        {"action":"place","piece":"stone","to":true,"choices":["stone"],"puts":["stone"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "tak-3x3": {
       "pieces": ["cap","flat","wall"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"place","piece":"flat","to":true,"choices":["flat"]},
-        {"action":"place","piece":"wall","to":true,"choices":["wall"]}
+        {"action":"move","from":true,"to":true,"puts":["flat","wall"]},
+        {"action":"place","piece":"flat","to":true,"choices":["flat"],"puts":["flat"]},
+        {"action":"place","piece":"wall","to":true,"choices":["wall"],"puts":["wall"]}
       ]
     },
     "tak-4x4": {
       "pieces": ["cap","flat","wall"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"place","piece":"flat","to":true,"choices":["flat"]},
-        {"action":"place","piece":"wall","to":true,"choices":["wall"]}
+        {"action":"move","from":true,"to":true,"puts":["flat","wall"]},
+        {"action":"place","piece":"flat","to":true,"choices":["flat"],"puts":["flat"]},
+        {"action":"place","piece":"wall","to":true,"choices":["wall"],"puts":["wall"]}
       ]
     },
     "tak-5x5": {
       "pieces": ["cap","flat","wall"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"place","piece":"cap","to":true,"choices":["cap"]},
-        {"action":"place","piece":"flat","to":true,"choices":["flat"]},
-        {"action":"place","piece":"wall","to":true,"choices":["wall"]}
+        {"action":"move","from":true,"to":true,"puts":["cap","flat","wall"]},
+        {"action":"place","piece":"cap","to":true,"choices":["cap"],"puts":["cap"]},
+        {"action":"place","piece":"flat","to":true,"choices":["flat"],"puts":["flat"]},
+        {"action":"place","piece":"wall","to":true,"choices":["wall"],"puts":["wall"]}
       ]
     },
     "tak-6x6": {
       "pieces": ["cap","flat","wall"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"place","piece":"cap","to":true,"choices":["cap"]},
-        {"action":"place","piece":"flat","to":true,"choices":["flat"]},
-        {"action":"place","piece":"wall","to":true,"choices":["wall"]}
+        {"action":"move","from":true,"to":true,"puts":["cap","flat","wall"]},
+        {"action":"place","piece":"cap","to":true,"choices":["cap"],"puts":["cap"]},
+        {"action":"place","piece":"flat","to":true,"choices":["flat"],"puts":["flat"]},
+        {"action":"place","piece":"wall","to":true,"choices":["wall"],"puts":["wall"]}
       ]
     },
     "tak-7x7": {
       "pieces": ["cap","flat","wall"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"place","piece":"cap","to":true,"choices":["cap"]},
-        {"action":"place","piece":"flat","to":true,"choices":["flat"]},
-        {"action":"place","piece":"wall","to":true,"choices":["wall"]}
+        {"action":"move","from":true,"to":true,"puts":["flat","wall"]},
+        {"action":"place","piece":"cap","to":true,"choices":["cap"],"puts":["cap"]},
+        {"action":"place","piece":"flat","to":true,"choices":["flat"],"puts":["flat"]},
+        {"action":"place","piece":"wall","to":true,"choices":["wall"],"puts":["wall"]}
       ]
     },
     "tak-8x8": {
       "pieces": ["cap","flat","wall"],
       "selections": [
-        {"action":"move","from":true,"to":true},
-        {"action":"place","piece":"cap","to":true,"choices":["cap"]},
-        {"action":"place","piece":"flat","to":true,"choices":["flat"]},
-        {"action":"place","piece":"wall","to":true,"choices":["wall"]}
+        {"action":"move","from":true,"to":true,"puts":["cap","flat"]},
+        {"action":"place","piece":"cap","to":true,"choices":["cap"],"puts":["cap"]},
+        {"action":"place","piece":"flat","to":true,"choices":["flat"],"puts":["flat"]},
+        {"action":"place","piece":"wall","to":true,"choices":["wall"],"puts":["wall"]}
       ]
     },
     "tumbleweed": {
       "pieces": ["token"],
       "selections": [
-        {"action":"pass","choices":["pass"]},
-        {"action":"place","piece":"token","to":true},
-        {"action":"swap","choices":["swap"]}
+        {"action":"pass","choices":["pass"],"puts":[]},
+        {"action":"place","piece":"token","to":true,"puts":["token"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "tumbleweed-11": {
       "pieces": ["token"],
       "selections": [
-        {"action":"pass","choices":["pass"]},
-        {"action":"place","piece":"token","to":true},
-        {"action":"swap","choices":["swap"]}
+        {"action":"pass","choices":["pass"],"puts":[]},
+        {"action":"place","piece":"token","to":true,"puts":["token"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "tumbleweed-6": {
       "pieces": ["token"],
       "selections": [
-        {"action":"pass","choices":["pass"]},
-        {"action":"place","piece":"token","to":true},
-        {"action":"swap","choices":["swap"]}
+        {"action":"pass","choices":["pass"],"puts":[]},
+        {"action":"place","piece":"token","to":true,"puts":["token"]},
+        {"action":"swap","choices":["swap"],"puts":[]}
       ]
     },
     "yavalath": {
       "pieces": ["piece"],
       "selections": [
-        {"action":"place","piece":"piece","to":true,"choices":["piece"]}
+        {"action":"place","piece":"piece","to":true,"choices":["piece"],"puts":["piece"]}
       ]
     }
   }
