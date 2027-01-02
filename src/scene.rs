@@ -631,25 +631,6 @@ pub(crate) fn light_picture(
     layer_sun(commands, "Sun of a card's picture", env, layer)
 }
 
-/// Everything of an environment that `light_picture` reads, for the key of a kept picture: the
-/// rest of a place may change without its pictures being drawn again.
-pub fn picture_light(env: &environment::Environment) -> String {
-    let files = [&env.sky.diffuse, &env.sky.specular].map(|f| {
-        let bytes = assets::FILES.iter().find(|(name, _)| name == f);
-        (f, bytes.map(|(_, b)| b.len()))
-    });
-    format!(
-        "{files:?} {} {:?} {:?} {:?} {:?} {:?} {}",
-        env.sky.intensity,
-        env.sky_rotation(),
-        env.sun,
-        env.sun_from(),
-        env.key_light(),
-        env.exposure,
-        f_stops(env)
-    )
-}
-
 /// Lights a camera that draws pieces of the table over the interface (`wheels.rs`, marked
 /// `Apart`) as the table is lit in this environment: its sky's light and exposure, and
 /// nothing else of a flat camera's but MSAA, since its picture is see-through round what it

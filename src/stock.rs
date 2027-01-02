@@ -10,11 +10,11 @@
 //!   before the first reading is done, and a figure has a dozen: its body, its other parts and each of its
 //!   clips. So a model is read as a whole, and its parts are asked for once it is here. The model itself
 //!   is let go then, for pictures inside it that nothing here is drawn with.
-//! - **So are the models of the pictures on the games' cards** (`card_pictures.rs`), which lay a whole
-//!   board each, one after another, many of them with the same look: they are kept until all the pictures
-//!   are drawn, or a game is opened. And the few of the client's own that any game may have ([`OWN`]), for
-//!   the whole run. What one of the three has here, another takes from it (`Stock::here`): a part that is
-//!   still held is there for whoever asks, but the model it is of would be read again.
+//! - **So are the models of the pictures on the games' cards**, in the run that draws them
+//!   (`card_pictures.rs`), which lays a whole board for each, one after another, many of them with the same
+//!   look. And the few of the client's own that any game may have ([`OWN`]), for the whole run. What one of
+//!   the three has here, another takes from it (`Stock::here`): a part that is still held is there for
+//!   whoever asks, but the model it is of would be read again.
 //! - **A picture is read as what draws it reads it** (`Appearance::textures`): Bevy keeps one of each
 //!   path, as whoever asked for it first did.
 //! - **What happens in the game while it is held** is read again once it is laid, as for one held for its
@@ -234,7 +234,7 @@ impl Stock {
     }
 
     /// Starts reading the models a game's picture is drawn with that are not here: those its look names.
-    /// They are kept until [`Stock::pictures_are_drawn`], or a game is opened.
+    /// They are kept until a game is opened.
     pub fn read_for_picture(&mut self, look: Option<&Appearance>, server: &AssetServer) {
         let named = look.map(Appearance::files).unwrap_or_default();
         for file in named.into_iter().filter(|f| f.ends_with(".glb")) {
@@ -251,11 +251,6 @@ impl Stock {
     /// Whether all that was asked for the games' pictures is here.
     pub fn has_for_pictures(&mut self, server: &AssetServer) -> bool {
         self.has_own(server) && self.pictures.reading.is_empty()
-    }
-
-    /// Lets go of what the games' pictures were drawn with.
-    pub fn pictures_are_drawn(&mut self) {
-        self.pictures = Files::default();
     }
 
     /// Starts reading what this look names and is not here, and lets go of what another named, and of
@@ -279,7 +274,7 @@ impl Stock {
         self.total = files.reading.iter().map(|r| r.bytes).sum();
         // Only now: what was being read for either goes on being read for this one.
         self.game = files;
-        self.pictures_are_drawn();
+        self.pictures = Files::default();
     }
 
     /// Takes in what has been read since.
@@ -621,7 +616,7 @@ albedo = "textures/no-such-jade.png"
         // Left again, the pictures that are left have them from the game; and once they are drawn, the
         // game's are still there.
         picture(&mut app, &looks[1]);
-        app.world_mut().resource_mut::<Stock>().pictures_are_drawn();
+        app.world_mut().resource_mut::<Stock>().pictures = Files::default();
         app.update();
         app.update();
         assert!(lays(&app, PAWN) && lays(&app, DISC));

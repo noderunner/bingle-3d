@@ -951,10 +951,8 @@ The first hand-made look, Hex's, and the pipeline that makes it, so that more ca
   the *My Games* filter narrows the list to those and adds the ones the server's list leaves out,
   and keeps the free-seat and *Find games* filters as they are (those games are left out while
   either is on). Finished games are not listed.
-- A card's picture is the game in play, drawn by the client (*The games' pictures*, below,
-  2026-11-28, #68). Before that it was the appearance file's (`[card.pictures]`), which only Go,
-  Gomoku and Pente had (a board the pipeline rendered); that key is now the picture of a game the
-  client does not draw.
+- A card's picture is the game in play, a file its appearance file names (`[card.pictures]`; *The
+  games' pictures*, below, and decision 60).
 - In a game, Esc opens the escape menu (`escape_menu.rs`): *Resume*, *Main Menu* (as the game
   panel's *Back*: the game goes on at the server), *Settings*, *Game Options* and *Profile*
   (greyed until built) and *Quit*. It covers the window, so clicks reach neither the board nor
@@ -1727,45 +1725,32 @@ each choice here is the issue's first suggestion, and one the maintainer may rev
   Wayland: a program cannot raise itself; the compositor is asked for attention
   (xdg-activation), which most show as a flash or a notice, and the question waits in the window.
 
-### The games' pictures (2026-11-28, #68)
+### The games' pictures (2026-11-28, #68; files since 2027-01-01, #432)
 
 The pictures on the main screen's cards (the *New* gallery's, and the larger one in a game's
-setup) show each game in play, drawn by the client with its own models and materials
-(`card_pictures.rs`), as the plan on the issue said.
+setup) show each game in play, drawn with the client's own models and materials
+(`card_pictures.rs`). Until decision 60 each client drew them as it ran and kept them between starts
+(#198, a cache in `<cache>/pictures`, which a start of this version deletes); now a script has the
+client draw them once, and they are files the looks name. What holds of the drawing:
 
 - **The server's sample, never one made up here.** A card game (a patience, or a game whose
   look has `[cards]`) is its `sample_view` laid out as its table lays it
   (`card_table::lay_picture`); a game that starts empty its `preview` (API 1.31, Bingle's ADR
   0164, with its `start`'s reserves); any other its `start`. A game with none of them, or a card
-  game with no table look, is not drawn, nor is a game whose look the server offers before the
-  whole look is here (it would be drawn in the standard look the table does not show it in):
-  such a card shows its look's `[card.pictures]` if it names one, else the blank square, as
-  before. So an appearance file from a server or a pack that names a picture keeps working; the
-  client's own files name none any more, and the pipeline's `cards` step and its picture are gone.
-- **Drawn once, one game at a time, while no game is open.** The definition is asked for one
-  game at a time (`Request::GameInfo`, the next while one is drawn). Its board is built as the
+  game with no table look, is not drawn: its card shows the picture its look names if somebody made
+  one, else the blank square.
+- **One game at a time.** Its board is built as the
   table builds it (`board::lay_picture`: the slab, its pieces at rest, bowls and trays; not what
   the systems that follow the watched game add, such as the supply beside it or a view's
   tints) under a root of its own that is not the watched board's, on render layer 6
   (`Propagate<RenderLayers>`), with a sun of its own on that layer. The camera is from the
   player's side at the table camera's angle, 30° across, framing the slab's outline with a
-  margin (`frame`), with the default effects and the environment's sky, whatever the *Graphics*
-  page says, into a 440 × 440 image. Once everything it draws has loaded and the renderer has no
-  pipeline waiting to compile, twelve frames more let TAA settle; then the camera, the sun and the
-  board go, and the image is the card's. A game opened meanwhile takes the unfinished one down,
-  to be drawn again after. The pictures' meshes and materials are kept until all are drawn, so a
-  texture is read and given its mipmaps once, not again for each picture that has it.
-- **Each member its own**, so the picture changes with the size chip. Only the member a family's
-  card shows is drawn (below, 2026-12-31), in the gallery's order. An *Active* game shows no
-  picture of its own position. Another server's pictures are drawn anew.
-- **Measured** (the debug build, on the maintainer's GPU under gamescope's headless backend at
-  1280 × 720, a scratch server with 54 games): with the gallery on screen the frame rate is 60
-  before and after (gamescope paces it), the GPU's work a frame 1.6 ms before and 2.2 ms after on
-  average (0.12 and 0.25 ms of it the interface's, its pictures now images), in the noise of the
-  card's clocks. While they are drawn: about 15 frames each, the gallery's 22 in about 10 s after
-  connecting and all 54 in 19 s. A texture loaded for the first time (the first board, the
-  minerals, the card faces) still holds one frame up by 0.2 to 0.65 s while its mipmaps are made
-  (`textures.rs`), as opening that game would. So the fallback, a pipeline step, is not needed.
+  margin (`frame`), with the default effects and the environment's sky, into a 440 × 440 image. Once
+  everything it draws has loaded and the renderer has no pipeline waiting to compile, sixteen frames more let
+  TAA settle (four while a player waited for them, a little over the noise between two drawings). Several at once is faster and was left out: a camera each drew broken lines and other boards'
+  lines, most likely since Bevy hands out TAA's histories by size, in the order it meets the cameras.
+- **Each member of a family its own**, so the picture changes with the size chip; only those a card shows
+  are read. An *Active* game shows no picture of its own position.
 
 #### The main screen stands before a plain background, and starts sooner (2026-12-21)
 
@@ -1777,88 +1762,18 @@ setup) show each game in play, drawn by the client with its own models and mater
 - **Mipmaps are made where a texture is read** (`textures.rs`'s loader), not on the main thread
   between two frames: with a faster `mip_chain` (tables for sRGB's light both ways) and half the
   machine's cores to read with, from two to eight.
-- **An update draws no picture again**, which reverses what #198 decided below. With a release for
-  every merge, "every update draws the gallery once" was nearly every start. The key names what
-  draws a picture in the program's place: `kept_pictures::DRAWN`, a number raised by hand when the
-  drawing changes, and the names and lengths of the program's own models and textures. The number
-  can be forgotten, as #198 says; a picture then shows a game as an earlier client drew it, until
-  its look, its version or its definition changes.
-- **A definition that has not changed is not asked for.** The server's list says a digest of each
-  (Bingle API 1.51), and a kept picture's file holds the one it was drawn from. A server before
-  that is asked for each definition as before.
-- **Measured** (release builds before and after, on the maintainer's GPU, a loopback server's 61
-  games, gamescope's headless backend at 1920 × 1080): from the list being read, a later start
-  shows every picture in 0.03 s where it took 3.3 s to have asked about each, and so does the
-  first start of another build, which drew 60 pictures in 11 s. The first start of all still
-  draws them, in 10 s. The first frame comes after 0.32 to 0.35 s, as before; the fourth no
+- **Measured** (release builds before and after, on the maintainer's GPU, gamescope's headless
+  backend at 1920 × 1080): the first frame comes after 0.32 to 0.35 s, as before; the fourth no
   longer takes 0.48 s, and the longest of the start is one of about 0.1 s, as the scene is built
   behind the background.
 
-#### Only what the cards show is drawn (2026-12-31)
+#### What a frame uploads (2026-12-31)
 
-The first start with a large folder of private looks (half a gigabyte, 1,700 files) held the
-pointer up for half a minute. Shaders were not the cause: without the folder, a first start with
-every cache empty ran at 60 frames a second from its first second on. The pictures were: every
-member of every family was drawn, about fifty of one family for a gallery that shows one card of
-it, each with its whole board and figures.
-
-- **One picture a family**: the member its card shows, the default one until the player chooses
-  another (`browser::ChosenMembers`). A member's own picture is drawn when it is first chosen, and
-  kept as the others are; until it is there the card shows the one the family has.
-- **A frame uploads 16 MB at most while no game is open** (`card_pictures::UPLOADS`, by Bevy's
-  `RenderAssetBytesPerFrame`), so a large look is handed to the graphics card over several frames.
-  A picture is not taken while anything may still wait for that. A game being opened has its loading
-  screen and no such limit, and neither has a scripted run, which counts its frames.
-- **Measured** (release builds before and after, on the maintainer's GPU, gamescope's headless
-  backend at 1920 × 1080, a loopback server, the client's, the driver's and the disk's caches
-  empty). Before: 113 pictures to draw, 2 to 40 frames a second from the fifth second on with
-  frames of up to 0.47 s, and 52 drawn after half a minute, when the client passed the 8 GB it was
-  given. After: 25 pictures in 10.6 s, with 1.5 s of late frames in all, the longest 0.2 s, and 60
-  frames a second otherwise. So no notice asks the player to wait.
-
-#### Kept between starts (2026-12-03, #198)
-
-A picture drawn is kept on disk (`kept_pictures.rs`), and at the next start the gallery is filled
-from there before anything of a game is asked for, loaded or drawn. As decided on the issue:
-
-- **The key** is the file's name, a SHA-256 of all a picture depends on that is known before its
-  game's definition is asked for (`Facts`): the server's origin, the game and its version, the
-  program (its version, its file's length and time), the graphics card and driver, the wood, the
-  environment and the game's look as loaded, and, for a look of the private folder, a digest of all
-  that folder's files. A changed one is a miss. The graphics settings are not in it: a picture has
-  the defaults. Every update draws the gallery once; a hand-raised version would be forgotten.
-  (Changed 2026-12-21, above.)
-- **Shown at once and checked after.** The file holds a digest of the sample it was drawn from
-  (`sample_of`: the `GameInfo` the client reads, never the server's raw answer, of which an example
-  move changes each time). Each definition is asked for as before, one at a time; another sample is
-  drawn, and takes the old picture's place once done. Games with no kept picture come first. A game
-  the server deals anew for each request is drawn at each start, until the server has one sample
-  for it.
-- **The file** is a header (a digest over the key, the sample and the picture) and a PNG without
-  alpha (190 to 266 KB), in `<cache>/pictures`, written beside its place and moved there. It is
-  checked, its size too, before it is decoded, and deleted when it is not what was written. 64 MiB
-  are kept, what was used longest ago going first; clients may share the folder.
-- **Whose**: the origin is in the key, and a picture is looked for only for a game the list shows
-  and the client would draw, so a private game's is shown only where that game is offered; a game
-  whose look the server offers has none until that look is here, as before. The files stay after
-  signing out, as downloaded looks do: they show samples, nobody's game.
-- **Off the main thread**: reading, checking and decoding on a thread of its own, given to the cards
-  in batches; reading back by Bevy's `ReadbackOnce`; packing and writing on its I/O tasks.
-- **Measured** (a release build on the maintainer's GPU, a shared machine, under gamescope's headless
-  backend at 1280 × 720, 60 pictures of a loopback server's games, from the list being read): 18 to
-  20 s to fill the gallery before, 0.17 to 0.18 s from disk, and 3 s in all with each definition
-  checked and the two games dealt anew drawn. Most of the time before is not loading or compiling
-  but the frames each picture counts, one game at a time. The first game opened is no slower in
-  a way seen over the noise (`warm_boards`, since replaced by decision 51, and `warm_cards` compile what it draws with).
-- **The first fill** (nothing kept: the first start, and the first after an update; #202,
-  2026-12-03): a picture counts 4 frames in place of 12 (`SETTLE`), still one game at a time:
-  about 17 s to 9 s for 60 pictures, measured as above. Of 2, 4, 6, 8 and 12 frames, 8 could not
-  be told from 12 by number, and 4 is a little over the noise between two drawings and was not
-  seen in the pictures. Several at once is faster (four: 6 s at 12 frames) and was left out: a
-  camera each drew broken lines and other boards' lines, most likely since Bevy hands out TAA's
-  histories by size, in the order it meets the cameras, and all the pictures have one size.
-  Cameras kept for the whole fill avoid it, but only while that order stays as it is, and a wrong
-  picture would be kept on disk.
+The first start with a large folder of private looks (half a gigabyte, 1,700 files) held the pointer up for half a
+minute, as the client then drew every picture itself. What is left of its remedy: **a frame uploads 16 MB at most
+while no game is open** (`card_pictures::UPLOADS`, by Bevy's `RenderAssetBytesPerFrame`), so what is large is handed
+to the graphics card over several frames. A game being opened has its loading screen and no such limit, and neither
+has a scripted run, which counts its frames.
 
 ### A board that is a picture, with areas of any outline (2026-12-01)
 
@@ -5423,11 +5338,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
     only what is on the table at first, and stays until another game's look is opened.
     **Each file is read once.** Bevy 0.20 reads a model again for every part of it that is asked for before it is
     here, a dozen times for a figure with clips; so it is read as a whole first.
-    **So are the models of the pictures on the games' cards** (2026-12-29, issue 391): a picture lays the whole
-    board of its game, and was let go of before the next was laid, so that the games of one look had its models
-    read again for each. What the pictures are drawn with is kept until the last of them is drawn, and a game
-    opened meanwhile takes it from there; and a card, the generic stone and the clock beside a board, which any
-    game may be drawn with, are kept for the whole run. How many times a model was read is counted
+    **So are the models of the pictures on the games' cards** (2026-12-29, issue 391), in the run that draws those
+    (decision 60): a picture lays the whole board of its game, and was let go of before the next was laid, so that
+    the games of one look had its models read again for each. And a card, the generic stone and the clock beside a
+    board, which any game may be drawn with, are kept for the whole run. How many times a model was read is counted
     (`assets::ModelReads`), so a test can say that it was once.
     **What comes later is rehearsed**: a shader is compiled the first time something is drawn with it, so one of
     everything a look may show is drawn once behind the picture. Each part of the client lays out its own, since
@@ -5556,3 +5470,10 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
       look may change there freely. A position changed in Bingle alone it cannot see.
     - **The games with no look have one for this** (`appearance/standard.toml`), which says nothing else.
     - **The board's wood is the default one** in every picture, whatever the player chose.
+    - **The main screen only shows them**: each is read as its card first shows it, no game's definition is asked
+      for, no model is loaded, and nothing is kept on the player's disk.
+    - **Measured** (dev builds on Windows, a loopback server, the client's caches empty, the driver's not; two
+      starts each): the gallery is complete 1.2 s after the program starts, where it took 7.0 s. With a large
+      private folder it is 3.7 s, most of it the reading of that folder before the window shows, where it took
+      14.3 s, and the late frames after the first four come to 0.1 s in place of 0.8 to 1.7: no more than without
+      the folder.

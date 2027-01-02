@@ -47,11 +47,15 @@ impl Plugin for BrowserPlugin {
             .init_resource::<MainScreen>()
             .init_resource::<CardPictures>()
             .init_resource::<InHeadset>()
-            .add_systems(Startup, (spawn_panel, load_card_pictures))
+            .add_systems(Startup, spawn_panel)
             .add_systems(
                 Update,
                 (
                     fit_panel.run_if(resource_changed::<InHeadset>),
+                    load_card_pictures.run_if(
+                        resource_changed::<ServerStatus>
+                            .or_eager(resource_changed::<ChosenMembers>),
+                    ),
                     new_game_on_start.run_if(resource_changed::<ServerStatus>),
                     rebuild_status.run_if(
                         resource_changed::<ServerStatus>
@@ -159,77 +163,69 @@ const TABS: [(&str, Option<Tab>); 5] = [
     ("Global Chat", Some(Tab::GlobalChat)),
 ];
 
-/// The pictures on the games' cards, by game id: those the client draws of each game in play
-/// (`card_pictures.rs`), and, for a game it does not draw, the picture its look names
-/// (`[card.pictures]`): the client's own looks', loaded once, and those of the looks a server
-/// offers, as they are fetched (`downloads`).
+/// The pictures on the games' cards, by game id: the file a game's look names (`[card.pictures]`; made ahead of
+/// time, `card_pictures.rs`), read once its card shows it, and those of the looks a server offers, as they are
+/// fetched (`downloads`).
 #[derive(Resource, Debug, Default)]
-pub(crate) struct CardPictures {
-    files: HashMap<String, Handle<Image>>,
-    drawn: HashMap<String, Handle<Image>>,
-}
+pub(crate) struct CardPictures(HashMap<String, Handle<Image>>);
 
 impl CardPictures {
-    /// A game's picture from its look, unless it has one already.
+    /// A game's picture, unless it has one already.
     pub(crate) fn insert(&mut self, game: String, picture: Handle<Image>) {
-        self.files.entry(game).or_insert(picture);
+        self.0.entry(game).or_insert(picture);
     }
 
-    /// The picture drawn of a game, which its card shows in place of its look's.
-    pub(crate) fn drawn(&mut self, game: String, picture: Handle<Image>) {
-        self.drawn.insert(game, picture);
+    /// Whether every picture the cards show has been read, or cannot be.
+    pub(crate) fn are_here(&self, server: &AssetServer) -> bool {
+        (self.0.values()).all(|p| server.is_loaded(p) || server.load_state(p).is_failed())
     }
 
-    /// The picture drawn of a game forgotten: the server has nothing to draw it from now.
-    pub(crate) fn forget(&mut self, game: &str) {
-        self.drawn.remove(game);
+    /// A game's picture; for a game made with setup options that has none, that of the game it was made from
+    /// (`appearance::said_of`).
+    pub(crate) fn of(&self, game: &str) -> Option<&Handle<Image>> {
+        crate::appearance::said_of(game, |id| self.0.get(id))
     }
 
-    /// Every picture drawn forgotten: they were of another server's games.
-    pub(crate) fn forget_drawn(&mut self) {
-        self.drawn.clear();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn drawn_of(&self, game: &str) -> Option<Handle<Image>> {
-        self.drawn.get(game).cloned()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has(&self, game: &str) -> bool {
-        self.files.contains_key(game) || self.drawn.contains_key(game)
-    }
-
-    /// A game's picture: the one drawn of it, or else its look's; for a game made with setup
-    /// options that has neither, those of the game it was made from (`appearance::said_of`).
-    fn of(&self, game: &str) -> Option<Handle<Image>> {
-        crate::appearance::said_of(game, |id| {
-            self.drawn.get(id).or_else(|| self.files.get(id)).cloned()
-        })
-    }
-
-    /// The picture of the family's chosen member, or else of any of its members.
+    /// The picture on a family's card: its chosen member's, else that of the first that has one.
     fn for_family(&self, family: &Family, chosen: &str) -> Option<Handle<Image>> {
-        self.of(chosen)
-            .or_else(|| family.members.iter().find_map(|m| self.of(&m.def.id)))
+        shown_first(family, chosen)
+            .find_map(|game| self.of(game))
+            .cloned()
     }
 }
 
+/// The members of a family in the order their pictures are looked for: the chosen one, the default one, any other.
+fn shown_first<'a>(family: &'a Family, chosen: &'a str) -> impl Iterator<Item = &'a str> {
+    let others = family.members.iter().map(|m| m.def.id.as_str());
+    [chosen, family.member(None).def.id.as_str()]
+        .into_iter()
+        .chain(others)
+}
+
+/// Reads the picture of each card the list shows, as the list comes and as another member is chosen: a family may
+/// have fifty, which nobody has asked to see.
 fn load_card_pictures(
-    mut commands: Commands,
-    appearances: Res<Appearances>,
-    server: Res<AssetServer>,
+    status: Res<ServerStatus>,
+    chosen: Res<ChosenMembers>,
+    appearances: Option<Res<Appearances>>,
+    server: Option<Res<AssetServer>>,
+    mut pictures: ResMut<CardPictures>,
 ) {
-    let mut out = HashMap::new();
-    for id in appearances.0.iter().flat_map(|look| &look.games) {
-        if let Some(file) = appearances.card_picture(id) {
-            out.insert(id.clone(), server.load(crate::assets::path(file)));
+    let (Connection::Ready(snap), Some(looks), Some(server)) =
+        (&status.connection, appearances, server)
+    else {
+        return;
+    };
+    for family in families(&snap.defs) {
+        let shown = family.member(chosen.of(&family.id)).def;
+        let of_a_look = shown_first(&family, &shown.id)
+            .take_while(|game| pictures.of(game).is_none())
+            .find_map(|game| Some((game.to_string(), looks.card_picture(game)?)));
+        if let Some((game, file)) = of_a_look {
+            let picture = server.load(crate::assets::path(file));
+            pictures.insert(game, picture);
         }
     }
-    commands.insert_resource(CardPictures {
-        files: out,
-        drawn: HashMap::new(),
-    });
 }
 
 /// The member of each family chosen on the list (a size, a layout), by the family's id. A family
@@ -1833,7 +1829,6 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
-            digest: String::new(),
             arranges: false,
         };
         let labels = |def: &GameDef| -> Vec<&str> {
@@ -2026,7 +2021,6 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
-            digest: String::new(),
             arranges: false,
         };
         let defs = [def("a"), def("b")];
@@ -2036,14 +2030,50 @@ mod tests {
         let b = Handle::<Image>::default();
         pictures.insert("b".into(), b.clone());
         assert_eq!(pictures.for_family(family, "a"), Some(b.clone()));
-        // A picture drawn of a member is shown in place of its look's.
-        let drawn = Assets::<Image>::default().add(Image::default());
-        pictures.drawn("a".into(), drawn.clone());
-        assert_eq!(pictures.for_family(family, "a"), Some(drawn.clone()));
-        pictures.drawn("b".into(), drawn.clone());
-        assert_eq!(pictures.for_family(family, "b"), Some(drawn));
-        pictures.forget_drawn();
-        assert_eq!(pictures.for_family(family, "a"), Some(b));
+        let a = Assets::<Image>::default().add(Image::default());
+        pictures.insert("a".into(), a.clone());
+        assert_eq!(pictures.for_family(family, "a"), Some(a.clone()));
+        assert_eq!(pictures.for_family(family, "b"), Some(b));
+        // The default member's stands in for one with none.
+        assert_eq!(pictures.for_family(family, "c"), Some(a));
+    }
+
+    #[test]
+    fn only_the_pictures_the_cards_show_are_read() {
+        let def = |id: &str| -> GameDef {
+            let family = if id == "no-look" { id } else { "tak-5x5" };
+            let def =
+                serde_json::json!({ "id": id, "name": id, "seats_required": 2, "family": family });
+            serde_json::from_value(def).unwrap()
+        };
+        let snapshot = crate::net::session::Snapshot {
+            server: "https://box:8443".into(),
+            version: "1".into(),
+            api_version: "1.49.0".into(),
+            defs: ["tak-5x5", "tak-6x6", "no-look"].map(def).into(),
+            games: vec![],
+            own: vec![],
+            account: None,
+            session_ended: false,
+        };
+        let (mut app, _requests) = app_with(Connection::Ready(snapshot));
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .insert_resource(Appearances::built_in())
+            .init_resource::<CardPictures>()
+            .add_systems(Update, load_card_pictures);
+        let read = |app: &mut App| {
+            app.update();
+            let mut games: Vec<String> = (app.world().resource::<CardPictures>().0.keys())
+                .cloned()
+                .collect();
+            games.sort();
+            games
+        };
+        assert_eq!(read(&mut app), ["tak-5x5"]);
+        let mut chosen = app.world_mut().resource_mut::<ChosenMembers>();
+        chosen.choose("tak-5x5", "tak-6x6");
+        assert_eq!(read(&mut app), ["tak-5x5", "tak-6x6"]);
     }
 
     #[test]
@@ -2227,7 +2257,6 @@ mod tests {
             private: false,
             clients: Vec::new(),
             withdrawn: false,
-            digest: String::new(),
             arranges: false,
         };
         assert_eq!(

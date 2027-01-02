@@ -4,7 +4,7 @@
 //!
 //! - **The digest** of a game's look ([`digests`]) is of what of it a picture can show: its text but the parts
 //!   that are never in one ([`UNSEEN`]), the bytes of every file those name, the files every picture is drawn with
-//!   ([`SHARED`]), and how this client draws one (`kept_pictures::DRAWN`).
+//!   ([`SHARED`]), and how this client draws one (`card_pictures::DRAWN`).
 //! - **The record** ([`Record`], `assets-src/card_pictures.json`) has each game's as its picture was made, or
 //!   nothing for a game there was nothing to draw of: no server has it, or it sends no position.
 //! - **A test** compares the two, and says to run the script. It cannot see a position the server changed.
@@ -13,8 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::card_pictures::DRAWN;
 use crate::downloads::cache::sha256;
-use crate::kept_pictures::DRAWN;
 
 /// Each game's digest as its picture was drawn, or none for one there was nothing to draw of.
 pub type Record = BTreeMap<String, Option<String>>;
