@@ -23,7 +23,7 @@ use crate::appearance::Appearances;
 use crate::browser::{Action, button, buttons, chip, colors, dotted_chip, line, seat_dots};
 use crate::fonts::UiFonts;
 use crate::net::api::{
-    BotInfo, GameInfo, RealTime, SaveSetupRequest, Schedule, SetupItem, SetupProfile,
+    AreaSlot, BotInfo, GameInfo, RealTime, SaveSetupRequest, Schedule, SetupItem, SetupProfile,
 };
 use crate::net::session::{Problem, pick_bot};
 use crate::net::{GameSettings, GameSetup, Request, RoomStart, TimeControl};
@@ -167,6 +167,12 @@ pub enum SetupAct {
         slot: String,
         choice: Option<String>,
     },
+    /// Put a slot of something picked that lies on the board on a position, or take it off one.
+    Put {
+        item: String,
+        slot: String,
+        area: String,
+    },
     Shuffle,
     /// Take on a ready-made setup, by id, or a saved one.
     Preset(String),
@@ -299,8 +305,7 @@ impl Form {
         };
         self.picks = catalog.map(|catalog| match self.picks.take() {
             Some(mut picks) => {
-                picks.catalog = catalog;
-                picks.fit(&info);
+                picks.relay(catalog, &info);
                 picks
             }
             None => Picks::new(catalog, &info),
@@ -516,6 +521,7 @@ impl Form {
             SetupAct::Tab(id) => self.picks.as_mut()?.tab.clone_from(id),
             SetupAct::Toggle(id) => self.picks.as_mut()?.toggle(id),
             SetupAct::Swap { slot, choice } => self.picks.as_mut()?.set_swap(slot, choice.clone()),
+            SetupAct::Put { item, slot, area } => self.picks.as_mut()?.put(item, slot, area),
             SetupAct::Shuffle => self.picks.as_mut()?.shuffle(random_below),
         }
         None
@@ -739,6 +745,15 @@ fn about(item: &SetupItem) -> String {
         .filter(|w| !w.is_empty())
         .collect();
     format!("{}. {}", item.name, words.join(" "))
+}
+
+/// A slot of an item that lies on the board, said once where the two are called the same.
+fn named(item: &SetupItem, slot: &AreaSlot) -> String {
+    if slot.label.is_empty() || slot.label == item.name {
+        item.name.clone()
+    } else {
+        format!("{}, {}", item.name, slot.label)
+    }
 }
 
 /// What the form is drawn from, beside itself.
@@ -1028,6 +1043,25 @@ fn draw_picks(
             colors::WARN,
             &format!("{picked} extra cards picked: more than the {recommended} recommended here."),
         ));
+    }
+    for item in picks.laid() {
+        for slot in &item.slots {
+            let most = match slot.max {
+                0 | 1 => String::new(),
+                most => format!(" (up to {most})"),
+            };
+            heading(area, f, &format!("{}: where{most}", named(item, slot)));
+            area.spawn(buttons()).with_children(|row| {
+                for (id, name, on) in picks.choices(item, &slot.id) {
+                    let put = SetupAct::Put {
+                        item: item.id.clone(),
+                        slot: slot.id.clone(),
+                        area: id.to_string(),
+                    };
+                    row.spawn(act(f, name, put, on));
+                }
+            });
+        }
     }
     let Some(swaps) = &picks.catalog.swaps else {
         return;

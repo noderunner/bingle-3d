@@ -664,7 +664,8 @@ A game's own rules and its players' words keep their terms.
   greyed there). **A new effect is a field, a row of the page and an arm in `set_effects`.**
 - `src/new_game.rs`: the form that sets up a new game (seats, bots, time, whether it waits for the
   player's start), drawn on the list panel in place of the lists while it is open; `Form` has no
-  Bevy in it.
+  Bevy in it. `src/setup_picks.rs`: what of a game's setup catalog is picked and what goes with
+  what, where a thing that lies on the board is put among it (`lies`, `put`), with no Bevy either.
 - `src/test_room.rs`: the test room: a table with no game being played, where the player puts anything
   anywhere, has a battle fought and sees what a piece does, and keeps positions. **The server lays each
   change** (`Request::Arrange`, Bingle's ADR 0187, only for a game that `arranges`), one asked at a time, and
