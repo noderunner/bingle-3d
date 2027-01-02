@@ -43,7 +43,7 @@ use crate::air::{AirMaterial, Airs};
 use crate::cast::{Faces, Looker};
 use crate::environment::{Chosen, Environments};
 use crate::plot::Plots;
-use crate::sea::{CUT, Element, Rising, Shared, Swell, linear, quads, smooth};
+use crate::sea::{CUT, Element, Rising, Shared, Swell, about_its_foot, linear, quads, smooth};
 use crate::umbra::scene_material;
 
 const GROUND_SHADER: &str = "shaders/gateway_ground.wesl";
@@ -459,14 +459,15 @@ impl Shape {
     }
 
     fn mesh(self) -> Mesh {
-        Mesh::new(
+        let mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.at)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.faces)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.kinds)
-        .with_inserted_indices(Indices::U32(self.indices))
+        .with_inserted_indices(Indices::U32(self.indices));
+        about_its_foot(mesh)
     }
 }
 
@@ -1052,6 +1053,7 @@ mod tests {
     #[test]
     fn its_rings_and_its_key_are_told_apart() {
         let mesh = works();
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO, "where it stands");
         let (
             Some(VertexAttributeValues::Float32x3(at)),
             Some(VertexAttributeValues::Float32x2(of)),
@@ -1062,6 +1064,7 @@ mod tests {
         else {
             panic!("positions and what each is of");
         };
+        let at = &at[..crate::sea::drawn(&mesh)];
         for which in 0..RINGS {
             let ring = at
                 .iter()

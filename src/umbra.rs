@@ -42,7 +42,9 @@ use crate::air::{AirMaterial, Airs};
 use crate::cast::{Faces, Looker};
 use crate::environment::{Chosen, Environments};
 use crate::plot::{Plot, Plots};
-use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, linear, quads, smooth};
+use crate::sea::{
+    CUT, Element, Rising, Shared, Swell, about_its_foot, chance, linear, quads, smooth,
+};
 
 const POOL_SHADER: &str = "shaders/umbra_pool.wesl";
 const ARMS_SHADER: &str = "shaders/umbra_arms.wesl";
@@ -332,14 +334,15 @@ fn arms(plot: &Plot) -> Mesh {
             n += 1;
         }
     }
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, own)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, kinds)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 /// How many pairs of eyes open in the smoke.
@@ -761,21 +764,21 @@ mod tests {
             ..default()
         };
         let mesh = arms(&plot);
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO, "where it stands");
         let count = ARMS.iter().sum::<u32>();
         assert_eq!(
-            mesh.count_vertices() as u32,
+            crate::sea::drawn(&mesh) as u32,
             count * (RINGS + 1) * SIDES,
             "a ring at each end"
         );
         let faces = mesh.indices().unwrap().len() as u32 / 3;
         assert_eq!(faces, count * RINGS * SIDES * 2);
-        let last = mesh.indices().unwrap().iter().max().unwrap();
-        assert!(last < mesh.count_vertices());
         // Each is told how far that goes its way, and is of its kind still.
         let Some(VertexAttributeValues::Float32x2(kinds)) = mesh.attribute(Mesh::ATTRIBUTE_UV_1)
         else {
             panic!("no kinds")
         };
+        let kinds = &kinds[..crate::sea::drawn(&mesh)];
         let ends: Vec<f32> = kinds.iter().map(|k| k[0].fract() * 10.0).collect();
         assert!(ends.iter().any(|e| (e - 0.1).abs() < 0.03));
         assert!(ends.iter().all(|e| (0.09..=MOST_ENDS + 1e-3).contains(e)));

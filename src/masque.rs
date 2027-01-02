@@ -50,7 +50,9 @@ use crate::board::BoardFloor;
 use crate::cast::{self, Cast, Cut, Cutter, Faces, Looker, UNSEEN};
 use crate::environment::{Chosen, Environments};
 use crate::plot::{Plot, Plots};
-use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, floor_from, linear, quads, smooth};
+use crate::sea::{
+    CUT, Element, Rising, Shared, Swell, about_its_foot, chance, floor_from, linear, quads, smooth,
+};
 use crate::umbra::scene_material;
 
 const BOARDS_SHADER: &str = "shaders/masque_boards.wesl";
@@ -328,7 +330,7 @@ fn curtain() -> Mesh {
             }
         }
     }
-    grid(at, lies, which, indices)
+    about_its_foot(grid(at, lies, which, indices))
 }
 
 /// Where the two suns of the other country are on the stage, and how large each is.
@@ -1081,9 +1083,8 @@ mod tests {
     #[test]
     fn the_curtain_is_two_halves_and_a_valance() {
         let mesh = curtain();
-        assert_eq!(mesh.count_vertices() as u32, 3 * (ACROSS + 1) * (UP + 1));
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO, "where it stands");
+        assert_eq!(crate::sea::drawn(&mesh) as u32, 3 * (ACROSS + 1) * (UP + 1));
         assert_eq!(mesh.indices().unwrap().len() as u32, 3 * ACROSS * UP * 6);
-        let last = mesh.indices().unwrap().iter().max().unwrap();
-        assert!(last < mesh.count_vertices());
     }
 }

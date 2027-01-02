@@ -1716,7 +1716,9 @@ A game's own rules and its players' words keep their terms.
   from the camera, each hidden by what stands before it in the depth buffer (a headset's eyes have no
   picture of the depth to read, and fewer slices), low down only in the area, and thin on the way to
   the piece (`Air::piece`). A scene makes one (`Airs::make`) and says each frame what it is like
-  (`Airs::now`).
+  (`Airs::now`). **A mesh seen through whose corners are numbers for its shader and not places goes
+  through `sea::about_its_foot`** (this one's slices, any scene's): Bevy draws what is seen through in the
+  order of the middles of the meshes' boxes, and the box of such numbers is metres off to one side.
 - `src/icebound.rs`: a piece that breaks out of a glacier as it is awakened (a piece's `icebound`,
   format 69), one of the elements of `src/sea.rs`'s `Rising`, which has its clock, its sounds, its
   light and its camera. The position's outline is cut into solid blocks (`blocks`), each a mesh of
