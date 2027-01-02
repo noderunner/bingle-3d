@@ -2239,6 +2239,87 @@ mod tests {
             .collect()
     }
 
+    /// The bar's tiles laid out by Bevy itself, in windows of every height and on a desktop at each scale:
+    /// all in one line while they have room for it. The bar is as wide as its tiles, and at 125 % the last
+    /// of them was held to have no room by a fraction of a pixel, and stood under the bar.
+    #[test]
+    fn the_bars_tiles_stand_in_one_line_at_every_scale_of_the_desktop() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        use bevy::ui::update::propagate_ui_target_cameras;
+        use bevy::ui::{
+            ComputedUiRenderTargetInfo, ComputedUiTargetCamera, ui_layout_system,
+            ui_surface::UiSurface,
+        };
+        let mut app = panel_app(&format!("{PANEL}{BAR}"));
+        app.add_plugins((
+            bevy::app::HierarchyPropagatePlugin::<ComputedUiTargetCamera>::new(PostUpdate),
+            bevy::app::HierarchyPropagatePlugin::<ComputedUiRenderTargetInfo>::new(PostUpdate),
+        ))
+        .init_resource::<UiScale>()
+        .init_resource::<UiSurface>()
+        .init_resource::<bevy::text::TextPipeline>()
+        .init_resource::<bevy::text::FontCx>()
+        .init_resource::<bevy::text::RemSize>()
+        .init_resource::<bevy::text::ScaleCx>()
+        .add_systems(
+            PostUpdate,
+            (propagate_ui_target_cameras, ui_layout_system).chain(),
+        )
+        .configure_sets(
+            PostUpdate,
+            (
+                bevy::app::PropagateSet::<ComputedUiTargetCamera>::default(),
+                bevy::app::PropagateSet::<ComputedUiRenderTargetInfo>::default(),
+            )
+                .after(propagate_ui_target_cameras)
+                .before(ui_layout_system),
+        );
+        let camera = app.world_mut().spawn(Camera2d).id();
+        // They come one after another, each rising to its place.
+        (0..100).for_each(|_| app.update());
+        let mut under = vec![];
+        for percent in [100, 125, 133, 150, 175] {
+            for height in (500..1500).step_by(50) {
+                let scale_factor = percent as f32 / 100.0;
+                let physical_size = UVec2::new(2400 * percent / 100, height * percent / 100);
+                app.world_mut().entity_mut(camera).insert(Camera {
+                    computed: ComputedCameraValues {
+                        target_info: Some(RenderTargetInfo {
+                            physical_size,
+                            scale_factor,
+                        }),
+                        ..default()
+                    },
+                    viewport: Some(Viewport {
+                        physical_size,
+                        ..default()
+                    }),
+                    ..default()
+                });
+                app.insert_resource(bar::Room {
+                    width: 2400.0,
+                    height: height as f32,
+                });
+                app.update();
+                app.update();
+                let tiles = bar_tiles(&mut app, false);
+                assert!(tiles.len() > 3);
+                let middles: Vec<f32> = tiles
+                    .iter()
+                    .map(|(tile, ..)| {
+                        let world = app.world();
+                        assert!(world.get::<ComputedNode>(*tile).unwrap().size().x > 0.0);
+                        world.get::<UiGlobalTransform>(*tile).unwrap().translation.y
+                    })
+                    .collect();
+                if middles.iter().any(|y| (y - middles[0]).abs() > 1.0) {
+                    under.push((percent, height));
+                }
+            }
+        }
+        assert!(under.is_empty(), "under the bar at {under:?}");
+    }
+
     /// A look without a bar of its own draws the panel as it always has: a plain card of icons
     /// and tiles. With one, the bar is drawn in its place: a tile for each, kept as the turn
     /// goes on, the row of choices an icon opens on the ledge over it, and the seal last,

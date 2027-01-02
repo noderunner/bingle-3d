@@ -295,12 +295,23 @@ pub const TIGHTEST: f32 = crate::status_board::TIGHTEST;
 pub fn fit(height: f32, room: f32, widths: &[f32]) -> f32 {
     let step = |s: f32| (s * 40.0).floor() / 40.0;
     let scale = step((height / 1080.0).clamp(SMALLEST, LARGEST));
-    let gaps = GAP * widths.len().saturating_sub(1) as f32;
-    let full = 2.0 * PAD_X + widths.iter().sum::<f32>() + gaps;
-    if room <= 0.0 || full * scale <= room {
+    if in_one_line(scale, room, widths) {
         return scale;
     }
-    step(room / full).clamp(TIGHTEST, scale)
+    step(room / full(widths)).clamp(TIGHTEST, scale)
+}
+
+/// How wide the bar is at scale 1 with its tiles in one line.
+fn full(widths: &[f32]) -> f32 {
+    let gaps = GAP * widths.len().saturating_sub(1) as f32;
+    2.0 * PAD_X + widths.iter().sum::<f32>() + gaps
+}
+
+/// Whether the bar's tiles have room in one line at a scale: they may not wrap then. The bar is as wide
+/// as they are, and where that is a fraction of a pixel (a desktop at 125 %), the last was held to have no
+/// room by a hair's breadth and stood under the bar, off the window.
+fn in_one_line(scale: f32, room: f32, widths: &[f32]) -> bool {
+    room <= 0.0 || full(widths) * scale <= room
 }
 
 /// The order tiles stand in: those shown now in their order, each that is leaving after the
@@ -841,6 +852,11 @@ pub(super) fn build(
         _ => windows.single().map_or(1080.0, |w| w.height()),
     };
     let s = fit(height, room.width, &widths);
+    let wraps = if in_one_line(s, room.width, &widths) {
+        FlexWrap::NoWrap
+    } else {
+        FlexWrap::Wrap
+    };
     let shape = (look.clone(), (s * 1000.0).round() as u32);
     let server = server.as_deref();
     let mut picture = |file: &str| pictures.get(server, file);
@@ -869,6 +885,7 @@ pub(super) fn build(
         node.display = Display::Flex;
         commands.entity(root).despawn_related::<Children>();
         let (frame, ledge, crest) = skeleton(&mut commands, root, &mut making);
+        wrap(&mut commands, frame, wraps);
         let mut n = 0;
         let stood_in = |row: bool| was.keys().any(|(r, _)| *r == row);
         let (bar_stood, row_stood) = (stood_in(false), stood_in(true));
@@ -911,12 +928,13 @@ pub(super) fn build(
         };
         return;
     }
-    if !now.is_changed() {
-        return;
-    }
     let (Some(frame), Some(ledge), Some(crest)) = (built.frame, built.ledge, built.crest) else {
         return;
     };
+    wrap(&mut commands, frame, wraps);
+    if !now.is_changed() {
+        return;
+    }
     let mut arriving = 0;
     for (parent, row, wanted) in [(frame, false, &slots), (ledge, true, &showing.shown.row)] {
         let stood = standing(Some(parent), &children, &tiles);
@@ -1037,6 +1055,18 @@ pub(super) fn build(
     }
 }
 
+/// Has the bar's tiles wrap or stand in one line ([`in_one_line`]).
+fn wrap(commands: &mut Commands, frame: Entity, wraps: FlexWrap) {
+    commands
+        .entity(frame)
+        .entry::<Node>()
+        .and_modify(move |mut node| {
+            if node.flex_wrap != wraps {
+                node.flex_wrap = wraps;
+            }
+        });
+}
+
 /// The tiles standing in a row, in their order.
 fn standing(
     parent: Option<Entity>,
@@ -1058,7 +1088,6 @@ fn skeleton(commands: &mut Commands, root: Entity, m: &mut Making) -> (Entity, E
         Name::new("Action bar's frame"),
         Frame,
         Node {
-            flex_wrap: FlexWrap::Wrap,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
             column_gap: px(GAP * s),
