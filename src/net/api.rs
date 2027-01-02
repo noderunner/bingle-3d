@@ -533,10 +533,6 @@ pub struct GameDef {
     /// play on, so it is listed to name them, and left out of the games to start.
     #[serde(default)]
     pub withdrawn: bool,
-    /// A digest of the game's definition as the server gives it (`GET /api/game-defs/{id}`; API
-    /// 1.51): while it is the same, so is everything read from there. Empty from an older one.
-    #[serde(default)]
-    pub digest: String,
     /// A position of it may be laid by hand (`POST …/arrange`, [`ArrangeRequest`]; API 1.52, Bingle's
     /// ADR 0187): it has a test room (`test_room.rs`).
     #[serde(default)]

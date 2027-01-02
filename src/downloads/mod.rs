@@ -484,7 +484,8 @@ albedo = "textures/jade.png"
         );
         assert!(assets::exists(model));
         assert_eq!(assets::model_span(model), Some((0.0, 1.0)));
-        assert!(world.resource::<CardPictures>().has("made-up-1.0.0"));
+        let pictures = world.resource::<CardPictures>();
+        assert!(pictures.of("made-up-1.0.0").is_some());
         assert_eq!(
             world.resource::<Downloads>().look("made-up-1.0.0"),
             Some(&Look::Here(Scope::Whole))
@@ -714,7 +715,6 @@ albedo = "textures/jade.png"
             private: true,
             clients: clients.iter().map(|c| c.to_string()).collect(),
             withdrawn: false,
-            digest: String::new(),
             arranges: false,
         };
         let defs = [

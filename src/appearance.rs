@@ -62,11 +62,9 @@
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an
-//!   image under `pictures/`), made by `assets-src/card_pictures.py`, which writes this table too;
-//!   shown until the client has drawn one of its own (`card_pictures.rs`), and for a game it does
-//!   not draw (the server sends nothing to draw it from, or the look is a server's and only its
-//!   picture has been fetched yet); a game with neither has a blank space there;
-//! - `card.frame`: what the picture the client draws frames: the whole `board` (the default),
+//!   image under `pictures/`), made by `assets-src/card_pictures.py`, which writes this table too,
+//!   or by hand; a game of a family with none has the family's, and one with neither a blank space;
+//! - `card.frame`: what the picture that script has the client draw frames: the whole `board` (the default),
 //!   or only the sample's `pieces`, close, for a game whose sample is a few pieces to show;
 //! - `tints.<key>`: how a position the view tints with a key of the game's legend is drawn
 //!   (`tints.rs`): a `piece` of this file laid on it (a tile), or a `stamp` of a material
@@ -622,9 +620,6 @@ pub struct Appearance {
     /// Offered by the server, fetched and checked (`downloads.rs`).
     #[serde(skip)]
     pub downloaded: bool,
-    /// The digest of the text it was read from.
-    #[serde(skip)]
-    pub text: String,
 }
 
 /// The view's board of choices (`ext.view.<view>`: `lines`, each with an `id`, an `icon` and
@@ -5285,11 +5280,10 @@ pub struct ScoreLook {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardLook {
-    /// The card's picture, by game id: a file of the client's, shown where the client draws
-    /// none (`card_pictures.rs`).
+    /// The card's picture, by game id: a file of the client's (`card_pictures.rs`).
     #[serde(default)]
     pub pictures: BTreeMap<String, String>,
-    /// What the picture the client draws frames (`board::lay_picture`).
+    /// What the picture frames as it is drawn (`board::lay_picture`).
     #[serde(default)]
     pub frame: CardFrame,
 }
@@ -6779,23 +6773,7 @@ impl Appearance {
                 _ => return Err(format!("format {format} is not a format")),
             }
         }
-        let mut look: Self = toml::from_str(text).map_err(|e| e.to_string())?;
-        look.text = crate::downloads::cache::sha256(text.as_bytes());
-        Ok(look)
-    }
-
-    /// A digest of this look: of the text it was read from, and of the names of its files, which
-    /// for a look a server offered are their hashes. The same from one version of this client to
-    /// the next, whatever a look can say by then.
-    pub fn digest(&self) -> String {
-        let mut look = self.clone();
-        let mut names: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
-        names.sort();
-        // Its board laid otherwise is another picture.
-        let other = if self.board.other_laid { " other" } else { "" };
-        let hung = self.board.areas().and_then(AreasLook::hung);
-        let globe = if hung.is_some() { " globe" } else { "" };
-        crate::downloads::cache::sha256(format!("{} {names:?}{other}{globe}", self.text).as_bytes())
+        toml::from_str(text).map_err(|e| e.to_string())
     }
 
     /// A look a server offers for this game: read from its appearance files (by their paths),
@@ -8178,11 +8156,9 @@ mod tests {
             "as it is printed, until the player asks"
         );
         assert!(!look.board.other_laid);
-        let printed = look.digest();
         look.board.other_laid = true;
         assert_eq!(look.board.areas().unwrap().canvas, [8.0, 4.0]);
         assert_eq!(look.board.areas().unwrap().at["isles"].stand, [4.0, 2.0]);
-        assert_ne!(look.digest(), printed, "another picture of its game");
         // Its files are the look's.
         let files: Vec<String> = look.files_mut().into_iter().map(|f| f.clone()).collect();
         assert!(files.contains(&"words.png".to_string()), "{files:?}");
@@ -8356,10 +8332,8 @@ mod tests {
         assert!(look.files_mut().iter().any(|f| *f == "models/stone.glb"));
         // It lies flat as printed until it is hung, and again after.
         let printed = look.board.areas().unwrap().clone();
-        let digest = look.digest();
         assert_eq!(printed.hung(), None);
         look.board.areas.as_mut().unwrap().hang(true);
-        assert_ne!(look.digest(), digest, "drawn otherwise");
         let areas = look.board.areas().unwrap();
         assert_eq!(areas.hung().unwrap().label, "Round Nowhere");
         // The picture lies 0.1 m to a unit: a round place as wide as the ball, far over all that stands there.

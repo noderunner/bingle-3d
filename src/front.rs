@@ -6,7 +6,7 @@
 //! - **The scene waits** (`Front::scene`, `scene_wanted`): the place, its light and its sounds,
 //!   the cameras' effects, and the things kept warm for a game's pipelines (`warm.rs`) are read
 //!   and built once a game is opened, or behind the background once the main screen has had
-//!   everything it shows for a while ([`CALM`]). So nothing of them holds up the client's start,
+//!   its games and their pictures for a while ([`CALM`]). So nothing of them holds up the client's start,
 //!   and a game opened later finds them there.
 //! - **Nothing is drawn behind it for long**: once what is kept warm has been drawn and the
 //!   renderer has no pipeline left to compile, the window's camera sees nothing until a game is
@@ -20,13 +20,15 @@
 //! `--test-hand`, `--view`, `--no-panels`).
 
 use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use crate::browser::CardPictures;
 use crate::camera::OrbitCamera;
-use crate::card_pictures::{Samples, Waiting};
+use crate::card_pictures::Waiting;
 use crate::front_room::FrontRoomPlugin;
 use crate::game_panel::WatchOnStart;
-use crate::net::WatchStatus;
+use crate::net::{Connection, ServerStatus, WatchStatus};
 use crate::vr_panels::InHeadset;
 
 /// How long the main screen has had all its pictures before the scene is built behind it.
@@ -59,9 +61,9 @@ impl Plugin for FrontPlugin {
     }
 }
 
-/// The scene waits for a game to be opened: in a headset.
+/// The scene waits for a game to be opened: in a headset, and in a run that draws the cards' pictures.
 #[derive(Resource)]
-struct OnlyForAGame;
+pub struct OnlyForAGame;
 
 /// What is shown while no game is open. Without it, the scene is always there and seen.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,19 +129,41 @@ fn in_a_game(watch: &WatchStatus, on_start: Option<&WatchOnStart>) -> bool {
     watch.target.is_some() || watch.table.is_some() || on_start.is_some_and(|s| s.is_pending())
 }
 
+/// What the main screen shows that comes after it: the server's games, and the pictures on their cards.
+#[derive(SystemParam)]
+struct MainScreenParts<'w> {
+    status: Option<Res<'w, ServerStatus>>,
+    pictures: Option<Res<'w, CardPictures>>,
+    server: Option<Res<'w, AssetServer>>,
+}
+
+impl MainScreenParts<'_> {
+    fn are_here(&self) -> bool {
+        let (Some(status), Some(pictures), Some(server)) =
+            (&self.status, &self.pictures, &self.server)
+        else {
+            return false;
+        };
+        matches!(status.connection, Connection::Ready(_)) && pictures.are_here(server)
+    }
+}
+
 fn follow(
     time: Res<Time<Real>>,
     watch: Res<WatchStatus>,
     on_start: Option<Res<WatchOnStart>>,
     (only, headset): (Option<Res<OnlyForAGame>>, Option<Res<InHeadset>>),
-    samples: Option<Res<Samples>>,
+    main_screen: MainScreenParts,
     mut front: ResMut<Front>,
     mut calm: Local<f32>,
 ) {
     let game = in_a_game(&watch, on_start.as_deref());
     if front.scene || only.is_some() {
         *calm = 0.0;
-    } else if samples.is_some_and(|s| s.is_done()) {
+    } else if main_screen.are_here() {
+        if *calm == 0.0 {
+            debug!("the main screen has all it shows");
+        }
         *calm += time.delta_secs();
     }
     let next = Front {
@@ -206,6 +230,28 @@ mod tests {
         app
     }
 
+    /// The server has said what games it has, and none has a picture.
+    fn listed(app: &mut App) {
+        app.add_plugins(AssetPlugin::default())
+            .init_asset::<Image>()
+            .init_resource::<CardPictures>()
+            .insert_resource(ServerStatus {
+                server: "https://box:8443".into(),
+                connection: Connection::Ready(crate::net::session::Snapshot {
+                    server: "https://box:8443".into(),
+                    version: "1".into(),
+                    api_version: "1.49.0".into(),
+                    defs: vec![],
+                    games: vec![],
+                    own: vec![],
+                    account: None,
+                    session_ended: false,
+                }),
+                notices: vec![],
+                retry_in: None,
+            });
+    }
+
     fn after(app: &mut App, seconds: f32) -> Front {
         app.world_mut()
             .resource_mut::<Time<Real>>()
@@ -251,7 +297,15 @@ mod tests {
     #[test]
     fn the_scene_is_built_behind_a_calm_main_screen_and_then_rests() {
         let mut app = app();
-        app.insert_resource(Samples::done());
+        listed(&mut app);
+        let reading = app.world().resource::<Assets<Image>>().reserve_handle();
+        let mut pictures = app.world_mut().resource_mut::<CardPictures>();
+        pictures.insert("a".into(), reading);
+        assert!(
+            !after(&mut app, CALM * 5.0).scene,
+            "a picture is being read"
+        );
+        app.insert_resource(CardPictures::default());
         assert!(!after(&mut app, CALM * 0.6).scene);
         let front = after(&mut app, CALM * 0.6);
         assert!(front.shown && front.scene);
@@ -296,8 +350,8 @@ mod tests {
     fn a_headsets_scene_waits_for_a_game_however_calm_the_main_screen_is() {
         let mut app = app();
         app.insert_resource(OnlyForAGame)
-            .insert_resource(InHeadset(true))
-            .insert_resource(Samples::done());
+            .insert_resource(InHeadset(true));
+        listed(&mut app);
         let front = after(&mut app, CALM * 5.0);
         assert!(!front.shown, "nothing is behind the panels in the world");
         assert!(!front.scene);

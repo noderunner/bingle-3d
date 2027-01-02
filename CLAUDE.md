@@ -295,7 +295,7 @@ A game's own rules and its players' words keep their terms.
 - `src/front.rs`: what stands behind the main screen, the login screen and the lobby: a plain
   background, one node (`Front::shown`), and not the place the table is in. The scene (the place,
   its light and sounds, the cameras' effects, what is kept warm) waits for a game to be opened, or
-  for the main screen to have all its pictures and a second of calm (`Front::scene`). **A system
+  for the main screen to have its games, their pictures and a second of calm (`Front::scene`). **A system
   that builds or warms something of the scene runs under `front::scene_wanted`**, and one that
   waits for a resource to change under `front::changed_in_scene` (stacked `run_if`s each see the
   change and lose it). The window's camera rests while the background covers it. Not where a run shows
@@ -306,7 +306,7 @@ A game's own rules and its players' words keep their terms.
   (`Appearance::files`, and `textures` for which are read as a material's); then its table is laid, what may be
   shown later is rehearsed, and the table is seen once nothing loads, no pipeline is waited for and the
   frames are calm (`Loading::covers`), or nothing has gone on for `STUCK`. `Stock` has the models of the
-  cards' pictures too, for all of them at once, and the few of the client's own that any game may be drawn
+  cards' pictures too, in the run that draws those, and the few of the client's own that any game may be drawn
   with (`OWN`). **A model is asked for in parts only once it is here whole**: Bevy reads the file again for each
   part asked for before that. `RUST_LOG=bingle_3d::assets=debug` says how many times each was read, which is to
   be once. **Whoever adds something that is
@@ -335,22 +335,20 @@ A game's own rules and its players' words keep their terms.
   place of a list that scrolls, and *Play* the largest thing of a game picked. **What is added to the window's
   lists is added there too.** A page that both share is written larger with `UiFonts::larger`, which the
   buttons' padding follows.
-  The cards' pictures are `CardPictures`: those `src/card_pictures.rs` draws, else a look's
-  `[card.pictures]`. `src/card_pictures.rs`: each game in play drawn for its card, one at a
-  time while no game is open, from the server's sample (`sample`: a card game's `sample_view`,
+  The cards' pictures are `CardPictures`: the files the looks name (`[card.pictures]`), each read once a card
+  shows it (`load_card_pictures`: of a family the member chosen), and those of the looks a server offers.
+  **Nothing is drawn, asked for or waited for to fill the main screen** (plan, decision 60).
+  `src/card_pictures.rs` is what those files are made with, in a run of its own (`--card-pictures`,
+  `assets-src/card_pictures.py`; `src/picture_record.rs` below says when): each game in play, one at a
+  time, from the server's sample (`sample`: a card game's `sample_view`,
   else `preview`, else `start`; none made up), laid as the table lays it
   (`board::lay_picture`, `card_table::lay_picture`: a root that is no `BoardRoot` or
-  `CardRoot`), once `Stock` has the models its look names (`models_are_here`), on a render layer of its own, framed from the player's side (`frame`: the whole board, or only its
-  pieces where the look says `[card] frame = "pieces"`) into an image; the camera, its sun and the board go once it has settled. A picture drawn is kept on
-  disk and shown from there at the next start (`src/kept_pictures.rs`: its key, its file, its
-  folder, no Bevy systems). **Whatever a picture comes to depend on goes into
-  `kept_pictures::Facts`** (or is in the game's definition), else a kept one is wrong, and **a
-  change to how one is drawn, or to what is read of a definition, raises `kept_pictures::DRAWN`**:
-  the program's version is not in the key, so that an update draws none of them again. A
-  definition whose digest in the server's list (`GameDef::digest`, API 1.51) is the one a kept
-  picture was drawn from is not asked for. Two
-  drawings of a game are never the same bytes, so pictures are not compared. A run a script
-  limits keeps none unless `BINGLE3D_CACHE_DIR` is set.
+  `CardRoot`), once `Stock` has the models its look names (`models_are_here`), on a render layer of its own,
+  framed from the player's side (`frame`: the whole board, or only its
+  pieces where the look says `[card] frame = "pieces"`) into an image, which is read back and written once it
+  has settled. **A change to how one is drawn, or to what is read of a definition, raises `DRAWN`**. Two
+  drawings of a game are never the same bytes, so the script compares them by how they look. What of it every
+  run has: `Waiting` (whether the renderer is at work) and `UPLOADS` (how much a frame hands it with no game open).
   `src/families.rs`: the games to start grouped by family (a withdrawn one in none, API 1.42), the names of a family and its
   members, and a card's marks and players, with no Bevy in it. `src/game_panel.rs`: the panel
   beside a watched game: what the seat on impulse is asked, in the server's words when its
@@ -925,7 +923,7 @@ A game's own rules and its players' words keep their terms.
   seat's its own side up; `src/sides.rs`, no Bevy systems, which half is which and how one
   changing hands is turned over, `board::dress_sides` and `flip_pieces` drawing it); what a
   seat's pieces and goal edges are made of, a seat's paint in the panels (`seats.<color>.paint`), the picture on its
-  card in the main screen where the client draws none (`[card.pictures]`), sounds of its own as it is played in place of every game's
+  card in the main screen (`[card.pictures]`), sounds of its own as it is played in place of every game's
   (`[sounds]`), parts of its model in materials of their own (`parts`: an engraving's paint,
   every seat's alike; or a seat's own for a part, `seats.<word>.parts`: a ring's trim, gold on
   one seat's and silver on another's; a part given neither is of the piece's own material;
@@ -1426,7 +1424,7 @@ A game's own rules and its players' words keep their terms.
   (`assets-src/card_pictures.json`). **When its test fails, run `assets-src/card_pictures.py`** (its README, *The
   pictures on the games' cards*): it draws them with this client (`--card-pictures`, `card_pictures::Making`), on a
   machine with a graphics card. A part of a look that no picture shows goes into `UNSEEN`; **a change to how a picture
-  is drawn raises `kept_pictures::DRAWN`**. No Bevy in it.
+  is drawn raises `card_pictures::DRAWN`**. No Bevy in it.
 - `src/played.rs` (tests only): whether all that Bingle's games offer to put down is drawn with their looks.
   Bingle's `scripts/selections` plays them at random; what they offered is kept in
   `tests/fixtures/played/selections.json`, which `scripts/played.sh` makes again when a game with a look is added or

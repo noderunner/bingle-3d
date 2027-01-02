@@ -363,7 +363,7 @@ pub enum Request {
     },
     /// Delete a saved setup of this game, and read the others again.
     DeleteSetup { family: String, id: i64 },
-    /// A game as the rules see it, for the picture on its card (`card_pictures.rs`).
+    /// A game as the rules see it, for the picture on its card, which a script has drawn (`card_pictures.rs`).
     GameInfo { game_def_id: String },
     /// A game's book of reference, from the file of its assets its look names (`codex.rs`).
     Codex { game_def_id: String, file: String },
@@ -2200,7 +2200,7 @@ fn show_the_rest(
 type Looks<'w> = (
     Option<ResMut<'w, Downloads>>,
     Option<Res<'w, crate::appearance::Appearances>>,
-    Option<ResMut<'w, crate::card_pictures::Samples>>,
+    Option<ResMut<'w, crate::card_pictures::Making>>,
     Option<ResMut<'w, crate::codex::Library>>,
     Option<ResMut<'w, crate::stock::Stock>>,
 );
@@ -2285,7 +2285,7 @@ pub fn poll_network(
     mut call: ResMut<DirectCalling>,
     mut voice: ResMut<VoiceChat>,
     (screen, mut login, mut link): Screens,
-    (mut downloads, appearances, mut samples, mut library, mut stock): Looks,
+    (mut downloads, appearances, mut making, mut library, mut stock): Looks,
     mut update: Option<ResMut<crate::update::panel::UpdateState>>,
     (mut paced, pace, confirm): Pacing,
     (mut again, mut chat, mut back, mut reactions, mut test_room): Beside,
@@ -2528,8 +2528,8 @@ pub fn poll_network(
                 game_def_id,
                 result,
             }) => {
-                if let Some(samples) = samples.as_mut() {
-                    samples.answered(game_def_id, result.map(|info| *info));
+                if let Some(making) = making.as_mut() {
+                    making.answered(game_def_id, result.map(|info| *info));
                 }
             }
             Ok(Reply::Codex {
