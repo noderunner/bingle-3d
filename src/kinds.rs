@@ -1,8 +1,9 @@
 //! What a selection puts down: a kind of piece this client can draw, or nothing. **The one place that says**
 //! (`Kinds::put_down`), for the board's see-through copy of it, for what waits in hand over a bowl or for a
-//! headset's hand, and for what a button brings. Nothing else takes a selection's `piece` for a kind of piece:
-//! where a card or an ability is used, that is the card's name or the ability's, and the client cannot know what
-//! arrives by it. Nothing is shown then, which is better than a piece that will not come.
+//! headset's hand, and for what a button brings. The server says it (`LegalSelection::puts`, API 1.56). Where it
+//! does not, a selection's `piece` is taken for it if it is a kind of piece: where a card or an ability is used,
+//! that is the card's name or the ability's, and the client cannot know what arrives by it. Nothing is shown then,
+//! which is better than a piece that will not come.
 //!
 //! The generic stone stands for a piece only in a game whose look gives its pieces no models: among models of their
 //! own it would be taken for another piece. No Bevy systems in it.
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use bevy::log::warn;
 
 use crate::appearance::Appearance;
-use crate::net::api::{GameInfo, Gesture, LegalSelection};
+use crate::net::api::{Arrival, GameInfo, Gesture, LegalSelection};
 
 /// What is known of a game's kinds of piece, by what the server says of it and its look. With nothing known of it
 /// (the default), every name is taken for a kind.
@@ -70,11 +71,19 @@ impl Kinds {
         }
     }
 
-    /// The kind of piece `s` puts down: the one it names, or, where it names none, or what is no kind of piece, and
-    /// moves none, the one the look has its choice stand for. `None` where neither says one the client can draw: of
-    /// a piece it moves, that is the piece that stands where it starts.
+    /// The kind of piece `s` puts down: the one the server says arrives where it goes (`arrives`). Where it does not
+    /// say, the one `s` names, or, where it names none, or what is no kind of piece, and moves none, the one the look
+    /// has its choice stand for. `None` where none of them says one the client can draw: of a piece it moves, that is
+    /// the piece that stands where it starts.
     pub fn put_down<'a>(&'a self, s: &'a LegalSelection) -> Option<&'a str> {
         let drawn = |id: &&str| self.draws(id);
+        if let Some(mut here) = arrivals(s) {
+            let kind = self.arrives(s);
+            if let (None, Some(other)) = (kind, here.next()) {
+                self.unknown(&other.piece);
+            }
+            return kind.map(|a| a.piece.as_str());
+        }
         if let Some(named) = s.piece.as_deref().filter(drawn) {
             return Some(named);
         }
@@ -87,6 +96,21 @@ impl Kinds {
             self.unknown(name);
         }
         kind
+    }
+
+    /// The color word of the piece `s` puts down (`put_down`), where the server says it: another's or nobody's may
+    /// arrive by what a player does.
+    pub fn color_put_down<'a>(&'a self, s: &'a LegalSelection) -> Option<&'a str> {
+        let color = self.arrives(s)?.color.as_str();
+        Some(color).filter(|color| !color.is_empty())
+    }
+
+    /// Of what the server says arrives where `s` goes, the one to show: the piece `s` names, where others come with
+    /// it, else the first that the client can draw.
+    fn arrives<'a>(&self, s: &'a LegalSelection) -> Option<&'a Arrival> {
+        let mut drawn = arrivals(s)?.filter(|a| self.draws(&a.piece)).peekable();
+        let first = drawn.peek().copied();
+        drawn.find(|a| s.piece.as_ref() == Some(&a.piece)).or(first)
     }
 
     /// The kind of piece the look has `choice` stand for.
@@ -113,6 +137,21 @@ impl Kinds {
         warn!("{game:?}: its look has no model for {name:?}");
         true
     }
+}
+
+/// Whether the server says that nothing arrives where `s` goes: then there is nothing to show there or to hold,
+/// not even a stone in a game whose pieces are stones.
+pub fn brings_nothing(s: &LegalSelection) -> bool {
+    arrivals(s).is_some_and(|mut here| here.next().is_none())
+}
+
+/// What the server says arrives where `s` goes, from the bottom up; `None` where it does not say, and for one that
+/// moves a piece, which is the piece standing where it starts.
+fn arrivals(s: &LegalSelection) -> Option<impl Iterator<Item = &Arrival>> {
+    let (None, Some(to), Some(puts)) = (&s.from, &s.to, &s.puts) else {
+        return None;
+    };
+    Some(puts.iter().filter(move |a| a.at == *to))
 }
 
 #[cfg(test)]
@@ -178,6 +217,47 @@ pub mod tests {
             ..ability
         };
         assert_eq!(kinds.put_down(&moves), None);
+    }
+
+    #[test]
+    fn what_the_server_says_arrives_is_put_down_whatever_the_selection_is_called() {
+        let kinds = kinds(&["imp", "ogre"], &[("raise", "ogre")]);
+        let puts = |piece: &str, puts: &[(&str, &str)]| LegalSelection {
+            puts: Some(
+                (puts.iter())
+                    .map(|(at, piece)| Arrival {
+                        at: at.to_string(),
+                        piece: piece.to_string(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            ),
+            ..selection("raise", Some(piece))
+        };
+        let down = |s: &LegalSelection| kinds.put_down(s).map(String::from);
+        assert_eq!(down(&puts("forage", &[("c3", "imp")])).unwrap(), "imp");
+        // Where it goes, and the first of those there that the client can draw.
+        let several = [("a1", "ogre"), ("c3", "wisp"), ("c3", "imp")];
+        let mut raised = puts("chant", &several);
+        assert_eq!(down(&raised).unwrap(), "imp");
+        // In the color the server says, if it says one.
+        assert_eq!(kinds.color_put_down(&raised), None);
+        raised.puts.as_mut().unwrap()[2].color = "grey".into();
+        assert_eq!(kinds.color_put_down(&raised), Some("grey"));
+        // What it names, where another comes with that.
+        let both = [("c3", "imp"), ("c3", "ogre")];
+        assert_eq!(down(&puts("ogre", &both)).unwrap(), "ogre");
+        // Nothing arrives, though what it does is done with an imp, or its choice stands for an ogre.
+        assert_eq!(down(&puts("imp", &[])), None);
+        assert!(brings_nothing(&puts("imp", &[])) && !brings_nothing(&raised));
+        assert!(!brings_nothing(&selection("raise", None)), "it is not said");
+        assert_eq!(down(&puts("imp", &[("a1", "imp")])), None);
+        // A piece moved is the one that stands where it starts, as ever.
+        let moves = LegalSelection {
+            from: Some("a1".into()),
+            ..puts("forage", &[("c3", "imp")])
+        };
+        assert_eq!(down(&moves), None);
     }
 
     #[test]

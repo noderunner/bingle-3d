@@ -1616,6 +1616,11 @@ pub struct LegalSelection {
     /// turns to (API 1.20): absent as `captures` are.
     #[serde(default, deserialize_with = "null_as_default")]
     pub converts_to: BTreeMap<String, String>,
+    /// The pieces that stand on a position after it and did not before (API 1.56, Bingle's ADR 0189),
+    /// from the bottom of a stack up: empty when nothing arrives. `None` where the server does not
+    /// say, as an older one: what it puts down is then to be had from `piece` (`kinds.rs`).
+    #[serde(default)]
+    pub puts: Option<Vec<Arrival>>,
     /// The positions a piece it moves lands on, in order, where it lands on more than one
     /// (a chain of jumps; a stack's drops): absent otherwise.
     #[serde(default, deserialize_with = "null_as_default")]
@@ -1629,6 +1634,17 @@ impl LegalSelection {
         matches!(&self.gestures[..], [.., at, piece, to]
             if at.is_pos() && piece.kind == "piece" && to == at)
     }
+}
+
+/// A piece that a selection brings to a position.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Arrival {
+    pub at: String,
+    /// Its kind, or a badge of the game's legend.
+    pub piece: String,
+    /// Its color word, empty for what is nobody's.
+    #[serde(default)]
+    pub color: String,
 }
 
 /// One thing a player does to enter a selection: a click on a position (`pos`), a choice of
