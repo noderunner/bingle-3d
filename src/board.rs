@@ -232,6 +232,7 @@ impl Plugin for BoardPlugin {
                         show_given,
                         show_picks,
                         glow_tinted,
+                        glow_badges,
                         (offer_beside, offer_to_hands)
                             .chain()
                             .run_if(resource_exists::<crate::grasp::Hands>),
@@ -1383,6 +1384,9 @@ struct Kit {
     /// Whether the positions are lit whenever a click on one is all the turn can go on by, where
     /// the game's look says (`[play] asked`): lit whether the player lights the legal moves or not.
     lit_when_asked: bool,
+    /// How playing is shown, as the game's look says: the choices whose positions are shown by a
+    /// badge's piece there (`PlayLook::on_badges`).
+    play: crate::appearance::PlayLook,
     /// A sacrifice, as the game's look says on its action panel (`OfferLook`): the actions
     /// that offer up a piece of the seat's own, and the choices that take those offered.
     offer: crate::appearance::OfferLook,
@@ -7386,6 +7390,7 @@ fn build_board(
         aimed: tools.look.and_then(|l| l.aimed.clone()),
         always_lit: tools.look.map(|l| l.play.lit.clone()).unwrap_or_default(),
         lit_when_asked: tools.look.is_some_and(|l| l.play.asked),
+        play: tools.look.map(|l| l.play.clone()).unwrap_or_default(),
         panel: tools
             .look
             .and_then(|l| l.action_panel.as_ref())
@@ -9250,6 +9255,68 @@ fn show_picks(
     }
 }
 
+/// The positions a click on one goes on to now, each with the choices it is of: the choice made
+/// last, and what the panel points at. None for a look that shows no choice by a badge's piece
+/// (`PlayLook::on_badges`).
+fn choices_at(kit: &Kit, turn: Option<&Turn>, panel: &PanelAim) -> crate::action_panel::Aims {
+    if kit.play.on_badges.is_empty() {
+        return default();
+    }
+    let mut out = panel.0.clone();
+    if let Some((made, turn)) = turn.and_then(|t| Some((t.chosen()?, t))) {
+        for cell in turn.targets() {
+            out.entry(cell).or_default().insert(made.to_string());
+        }
+    }
+    out
+}
+
+/// Gives each badge's piece that a choice made, or pointed at on the panel, may be of
+/// (`choices_at`) a glow in the seat's paint, and takes it off any other. A click on one is a
+/// click on its position (`Spot`).
+fn glow_badges(
+    mut commands: Commands,
+    watch: Res<WatchStatus>,
+    (panel, appearances): (Res<PanelAim>, Res<Appearances>),
+    roots: Query<&Kit, With<BoardRoot>>,
+    badges: Query<(Entity, &BadgeAt, &OfKind, Option<&crate::aura::Aura>)>,
+) {
+    let (Ok(kit), Some(table)) = (roots.single(), &watch.table) else {
+        return;
+    };
+    if kit.play.on_badges.is_empty() {
+        return;
+    }
+    let asked = choices_at(kit, watch.turn.as_ref(), &panel);
+    let color = table.yours().map_or(crate::aura::RED, |seat| {
+        let paint = appearances.seat_paint(&table.info.id, &seat.color, seat.seat);
+        let [r, g, b, _] = paint.to_srgba().to_f32_array();
+        crate::aura::bright([r, g, b])
+    });
+    for (entity, at, kind, lit) in &badges {
+        let wanted = (asked.get(&at.cell))
+            .is_some_and(|c| c.iter().any(|c| kit.play.is_on_badge(c, &at.key)));
+        let aura = wanted.then(|| {
+            let kind = kit.piece(&kind.0);
+            let across = kind.low.xz().abs().max(kind.high.xz().abs()).max_element();
+            crate::aura::Aura {
+                width: across / kind.size * PICK_GLOW,
+                color,
+                inlays: true,
+            }
+        });
+        match aura {
+            Some(aura) if lit != Some(&aura) => {
+                commands.entity(entity).insert(aura);
+            }
+            None if lit.is_some() => {
+                commands.entity(entity).remove::<crate::aura::Aura>();
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A piece on the board as `offer_to_hands` sees it: what it is and where it is drawn, how it is carried, what a
 /// click on it makes, and what it is offered as already.
 type OfferedPiece = (
@@ -9964,7 +10031,7 @@ fn show_turn(
         .map(|t| t.targets_of(&kit.always_lit))
         .unwrap_or_default();
     // What the action panel points at (an icon under the pointer, or the one chosen).
-    always.extend(panel.0.iter().cloned());
+    always.extend(panel.0.keys().cloned());
     // What is chosen in a test room (`test_room.rs`).
     always.extend(room_aim.0.iter().cloned());
     // Where every click goes on towards a selection a click on a piece makes, the pieces are
@@ -9990,6 +10057,13 @@ fn show_turn(
         .collect();
     let stacks = &table.state.state.cells;
     let floors = Marks::of(&table.state.state);
+    // Where every choice there is of what a badge's piece is, that piece glows (`glow_badges`).
+    let mut on_badges = choices_at(kit, turn, &panel);
+    on_badges.retain(|cell, choices| {
+        let keys = floors.badges.get(cell).map_or(&[][..], Vec::as_slice);
+        let shown = |c: &String| keys.iter().any(|k| kit.play.is_on_badge(c, k));
+        !choices.is_empty() && choices.iter().all(shown)
+    });
     for (entity, cell, was, on_tile, tone, (point, outline)) in &cells {
         let id = cell.id.as_str();
         // A line pointed at is lit alone, whether the legal moves are or not.
@@ -10004,6 +10078,7 @@ fn show_turn(
             }
         } && previewed != Some(id)
             && !only_picked.contains(id)
+            && !on_badges.contains_key(id)
             && (on_tile || !tiled.contains(&id));
         let toned = if wanted && turn.is_some_and(|t| t.takes_at(id)) {
             Tone::Take
@@ -12132,7 +12207,7 @@ fn show_badges(
                 if badge.is_some_and(|b| kit.piece(b.piece_at(&at.cell)).falls) {
                     commands
                         .entity(entity)
-                        .remove::<(BadgeAt, Spot, Rest, Carry)>()
+                        .remove::<(BadgeAt, Spot, Rest, Carry, crate::aura::Aura)>()
                         .insert((
                             Name::new(format!("{} leaving {}", at.key, at.cell)),
                             Pickable::IGNORE,
@@ -26574,6 +26649,72 @@ tint = [0.7, 0.6, 0.4]
                 .collect();
             out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
             out
+        }
+
+        #[test]
+        fn a_choice_of_a_badges_piece_glows_on_it_and_not_on_its_position() {
+            let mut app = with_badge_look(
+                "gather = \"crowd\"\n[play]\nasked = true\n\
+                 [play.on_badges]\ngo = [\"tower-*\"]",
+            );
+            let marks = serde_json::json!({
+                "a1": ["tower-red"], "b2": ["tower-red"], "c3": ["tower-blue"],
+            });
+            let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+            watch.table = Some(badged(&[("b2", &[("king", "white")])], marks));
+            let to = |value: &str, at: &str| option(&[("action", value), ("pos", at)], None);
+            watch.turn = Some(tak_turn(vec![
+                to("go", "a1"),
+                to("go", "c3"),
+                to("stay", "b2"),
+                to("stay", "a1"),
+            ]));
+            let shown = |app: &mut App| {
+                app.update();
+                app.update();
+                let world = app.world_mut();
+                let mut q = world.query_filtered::<&BadgeAt, With<crate::aura::Aura>>();
+                let mut glow: Vec<String> = q.iter(world).map(|b| b.cell.clone()).collect();
+                let mut q = world.query_filtered::<&Cell, With<Lit>>();
+                let mut lit: Vec<String> = q.iter(world).map(|c| c.id.clone()).collect();
+                glow.sort();
+                lit.sort();
+                (glow.join(" "), lit.join(" "))
+            };
+            let said = |glow: &str, lit: &str| (glow.to_string(), lit.to_string());
+            assert_eq!(shown(&mut app), said("", ""));
+            // Pointed at on the panel, its towers glow, whoever's they are; where another choice
+            // there is pointed at too (a menu of both), the position is lit as well.
+            let aim = |of: &[(&str, &[&str])]| {
+                let choices = |c: &[&str]| c.iter().map(|c| c.to_string()).collect();
+                PanelAim(
+                    of.iter()
+                        .map(|(at, c)| (at.to_string(), choices(c)))
+                        .collect(),
+                )
+            };
+            *app.world_mut().resource_mut::<PanelAim>() = aim(&[("a1", &["go"]), ("c3", &["go"])]);
+            assert_eq!(shown(&mut app), said("a1 c3", ""));
+            let both: &[(&str, &[&str])] =
+                &[("a1", &["go", "stay"]), ("b2", &["stay"]), ("c3", &["go"])];
+            *app.world_mut().resource_mut::<PanelAim>() = aim(both);
+            assert_eq!(shown(&mut app), said("a1 c3", "a1 b2"));
+            *app.world_mut().resource_mut::<PanelAim>() = PanelAim::default();
+            assert_eq!(shown(&mut app), said("", ""));
+            // And once it is made; another choice lights its positions, as ever.
+            let choose = |app: &mut App, value: &str| {
+                let mut watch = app.world_mut().resource_mut::<WatchStatus>();
+                let turn = watch.turn.as_mut().unwrap();
+                turn.back();
+                turn.gesture(&Gesture {
+                    kind: "action".into(),
+                    value: value.into(),
+                });
+            };
+            choose(&mut app, "go");
+            assert_eq!(shown(&mut app), said("a1 c3", ""));
+            choose(&mut app, "stay");
+            assert_eq!(shown(&mut app), said("", "a1 b2"));
         }
 
         #[test]

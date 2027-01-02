@@ -217,7 +217,8 @@
 //! - `play.lit`: the actions whose selections' positions are always lit, whether the player
 //!   lights the legal moves or not (a ring that may be removed, on a table with no board); and
 //!   `play.asked`, the positions lit whenever a click on one is all the turn can go on by (an
-//!   area asked for once an action is chosen).
+//!   area asked for once an action is chosen); and `play.on_badges`, the choices whose position
+//!   is shown by a badge's piece glowing there, in place of its being lit.
 //! - `action_panel.costs` and `action_panel.facts`: what each choice of the action panel costs
 //!   now (`view`: the view's map of it, by the choice's value), drawn on its icon and said on
 //!   its card (`words`, `{}` the number), and what the view says of each kind of piece the seat
@@ -490,7 +491,8 @@ use crate::net::api::SeatDef;
 ///   reads only 108 would refuse the key.
 /// - 110: a piece's `hellmouth` (2026-12-31): a client that reads only 109 would refuse the key.
 /// - 111: `[board.areas.pit.strike]` (2027-01-02): a client that reads only 110 would refuse the key.
-pub const FORMAT: u32 = 111;
+/// - 112: `[play.on_badges]` (2027-01-02): a client that reads only 111 would refuse the key.
+pub const FORMAT: u32 = 112;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -3585,10 +3587,13 @@ impl EnvironmentLook {
 /// the selection's `action`), as they are when the player lights the legal moves (`L`); and
 /// whether the positions are lit whenever a click on one is all the turn can go on by
 /// (`asked`: a game that asks for an area after an action, never one whose every turn is a
-/// click on the board); and whether every selection is the player's to make, even where it is
-/// the only one (`choose_alone`, format 44: `Turn::choose_alone`); and the first choices of the
-/// selections that are sent as soon as they make a whole move (`at_once`, format 62: a click on
-/// a position whose effect is to be seen before the next is chosen; *Play* is not asked for).
+/// click on the board); and the first choices of the selections that are sent as soon as they
+/// make a whole move (`at_once`, format 62: a click on a position whose effect is to be seen
+/// before the next is chosen; *Play* is not asked for); and the choices whose position is shown
+/// by what stands there (`on_badges`, format 112): by the choice's value, the keys of the
+/// badges whose pieces glow in the seat's paint in place of the position being lit (a key that
+/// ends in `*` stands for all that begin so). `choose_alone` (format 44) is read and does
+/// nothing: every selection is the player's to make in every game (Bingle's ADR 0190).
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayLook {
@@ -3600,6 +3605,30 @@ pub struct PlayLook {
     pub choose_alone: bool,
     #[serde(default)]
     pub at_once: Vec<String>,
+    #[serde(default)]
+    pub on_badges: BTreeMap<String, Vec<String>>,
+}
+
+impl PlayLook {
+    /// Whether the choice `value` is of a position shown by a badge of this key there.
+    pub fn is_on_badge(&self, value: &str, key: &str) -> bool {
+        let fits = |said: &String| match said.strip_suffix('*') {
+            Some(start) => key.starts_with(start),
+            None => key == said,
+        };
+        self.on_badges
+            .get(value)
+            .is_some_and(|keys| keys.iter().any(fits))
+    }
+
+    fn problems(&self, badges: &BTreeMap<String, BadgeLook>) -> Vec<String> {
+        let drawn = |choice: &str| badges.keys().any(|key| self.is_on_badge(choice, key));
+        self.on_badges
+            .keys()
+            .filter(|choice| !drawn(choice))
+            .map(|choice| format!("play: no badge for {choice}"))
+            .collect()
+    }
 }
 
 /// A card game's table as this file lays it out: its piles, the choices clicks on them make,
@@ -7192,6 +7221,7 @@ impl Appearance {
     /// not have.
     pub fn problems(&self) -> Vec<String> {
         let mut out = self.environment.problems(&self.pieces);
+        out.extend(self.play.problems(&self.badges));
         if let Some(panel) = &self.action_panel {
             out.extend(panel.problems());
         }
@@ -10131,13 +10161,22 @@ mod tests {
         assert_eq!(a.play.lit, ["remove"]);
         assert!(!a.play.asked);
         let asked = Appearance::parse("games = [\"t\"]\n[play]\nasked = true\n").unwrap();
-        let alone = Appearance::parse("games = [\"t\"]\n[play]\nchoose_alone = true\n").unwrap();
-        assert!(alone.play.choose_alone && !asked.play.choose_alone);
+        // A look made before every selection was the player's to make still says so.
+        assert!(Appearance::parse("games = [\"t\"]\n[play]\nchoose_alone = true\n").is_ok());
         assert!(plain.play.at_once.is_empty());
         let sent = Appearance::parse("games = [\"t\"]\n[play]\nat_once = [\"flood\"]\n").unwrap();
         assert_eq!(sent.play.at_once, ["flood"]);
         assert!(asked.play.asked && asked.play.lit.is_empty());
         assert!(Appearance::parse("games = [\"t\"]\n[play]\nglow = [\"remove\"]\n").is_err());
+        // A choice shown by badges: their keys, whole or by how they begin, of badges there are.
+        let on = Appearance::parse(
+            "games = [\"t\"]\n[pieces.hut]\nmodel = \"models/ring.glb\"\nstands = \"fitted\"\n\
+             [badges.hut-a]\npiece = \"hut\"\n[play.on_badges]\ngo = [\"hut-*\"]\nstay = [\"hut\"]\n",
+        )
+        .unwrap();
+        assert!(on.play.is_on_badge("go", "hut-a") && !on.play.is_on_badge("go", "tent"));
+        assert!(!on.play.is_on_badge("stay", "hut-a") && !on.play.is_on_badge("come", "hut-a"));
+        assert_eq!(on.problems(), ["play: no badge for stay"]);
     }
 
     #[test]

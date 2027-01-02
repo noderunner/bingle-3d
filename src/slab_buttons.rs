@@ -1712,7 +1712,7 @@ mod tests {
         let mut back = slot(Key::Back, "Back", Press::Nothing);
         back.picture = Some("back.png".into());
         let mut call = slot(Key::Icon(4), "Call", Press::Open(4));
-        call.aims.insert("den".into());
+        call.aims.insert("den".into(), Default::default());
         vec![slot(Key::Icon(1), "Build", act("build")), call, back]
     }
 
@@ -2140,7 +2140,8 @@ mod tests {
         assert_eq!(pulses(&mut app), 1);
         assert_eq!(app.world().resource::<Pointed>().0, Some(call));
         let aims = app.world().resource::<PointedElsewhere>().0.clone();
-        assert_eq!(aims, Some(["den".to_string()].into()), "lit on the board");
+        let den = [("den".to_string(), Default::default())].into();
+        assert_eq!(aims, Some(den), "lit on the board");
         out(&mut app, call);
         assert!(app.world().get::<Lit>(call).is_none());
         assert_eq!(app.world().resource::<Pointed>().0, None);

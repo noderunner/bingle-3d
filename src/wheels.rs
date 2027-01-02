@@ -552,8 +552,9 @@ mod tests {
         let mut more = both();
         more.push(sel("a1", &[("pos", "a1")]));
         assert!(read(more).is_empty());
-        // One of them alone is taken by itself, as any choice with no other is.
-        assert!(read(vec![sel("left", &[("action", "left")])]).is_empty());
+        // One of them alone is still the player's to choose.
+        let one = read(vec![sel("left", &[("action", "left")])]);
+        assert_eq!(one.len(), 1);
         // No choice at all.
         assert!(read(vec![sel("a1", &[("pos", "a1")])]).is_empty());
         // A view that lists no order for a choice.

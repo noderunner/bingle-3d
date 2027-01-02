@@ -163,12 +163,16 @@ fn panel_of<'a>(appearances: &'a Appearances, game: &str) -> Option<&'a ActionPa
 /// The positions the panel points at on the board, lit there whether the player lights the
 /// legal moves or not (`board::show_turn`).
 #[derive(Resource, Debug, Default, PartialEq)]
-pub struct PanelAim(pub BTreeSet<String>);
+pub struct PanelAim(pub Aims);
+
+/// Positions some selections go to next on the board, each with the choices they are of: what is
+/// chosen just before the click there (an action, by its value).
+pub type Aims = BTreeMap<String, BTreeSet<String>>;
 
 /// Where the selections of a slot pointed at elsewhere than in the window go next on the board: a
 /// button lying on the board itself (`slab_buttons.rs`), which are lit as an icon's are.
 #[derive(Resource, Debug, Default, PartialEq)]
-pub struct PointedElsewhere(pub Option<BTreeSet<String>>);
+pub struct PointedElsewhere(pub Option<Aims>);
 
 /// Which icon the player opened (its choices shown, or its positions lit) towards the selection
 /// being made. Forgotten once a gesture is made, or the turn moves on.
@@ -255,7 +259,7 @@ pub struct Slot {
     /// Chosen: its choices shown, its positions lit, or its choice made.
     pub on: bool,
     /// Where its selections go next on the board, lit while it is pointed at (or on).
-    pub aims: BTreeSet<String>,
+    pub aims: Aims,
     /// The piece it stands for, if it stands for one (its picture's).
     pub piece: Option<String>,
     /// What its choice costs now, where the view says (`priced`): drawn on it.
@@ -523,7 +527,7 @@ pub fn shown(
         hint,
         press,
         on: false,
-        aims: BTreeSet::new(),
+        aims: Aims::new(),
         piece: None,
         cost: None,
         note: String::new(),
@@ -585,7 +589,7 @@ fn closed(
             hint,
             press: Press::Nothing,
             on: false,
-            aims: BTreeSet::new(),
+            aims: Aims::new(),
             piece: None,
             cost: None,
             note: String::new(),
@@ -656,7 +660,7 @@ pub fn with_the_rest(
         hint: hint.into(),
         press,
         on: false,
-        aims: BTreeSet::new(),
+        aims: Aims::new(),
         piece: None,
         cost: None,
         note: String::new(),
@@ -761,15 +765,17 @@ fn distinct<'a, T: PartialEq + 'a>(all: impl Iterator<Item = &'a T>) -> Vec<&'a 
 
 /// Where these selections go next on the board, after the `n` gestures made: the first click
 /// on a position each still wants.
-fn aims<'a>(n: usize, of: impl Iterator<Item = &'a LegalSelection>) -> BTreeSet<String> {
-    of.filter_map(|o| {
-        o.gestures
-            .get(n..)?
-            .iter()
-            .find(|g| g.is_pos())
-            .map(|g| g.value.clone())
-    })
-    .collect()
+fn aims<'a>(n: usize, of: impl Iterator<Item = &'a LegalSelection>) -> Aims {
+    let mut out = Aims::new();
+    for o in of {
+        let Some(at) = (n..o.gestures.len()).find(|i| o.gestures[*i].is_pos()) else {
+            continue;
+        };
+        let choices = out.entry(o.gestures[at].value.clone()).or_default();
+        let before = at.checked_sub(1).map(|i| &o.gestures[i]);
+        choices.extend(before.filter(|g| !g.is_pos()).map(|g| g.value.clone()));
+    }
+    out
 }
 
 /// An action's label and what it does, as the game says (by its id), or `otherwise` and
@@ -812,7 +818,7 @@ struct SlotOf {
     note: String,
     press: Press,
     on: bool,
-    aims: BTreeSet<String>,
+    aims: Aims,
     order: Vec<Emblem>,
     /// The paint of the seat being played, in which it is rimmed.
     paint: Color,
@@ -1383,15 +1389,15 @@ fn aim(
         .map(|(of, _)| of.aims.clone())
         .or_else(|| elsewhere.0.clone());
     let wanted = pointed.unwrap_or_else(|| {
-        slots
-            .iter()
-            .filter(|(of, _)| of.on)
-            .flat_map(|(of, _)| of.aims.iter().cloned())
-            .collect()
+        let mut all = Aims::new();
+        for (of, _) in slots.iter().filter(|(of, _)| of.on) {
+            for (at, choices) in &of.aims {
+                all.entry(at.clone()).or_default().extend(choices.clone());
+            }
+        }
+        all
     });
-    if lit.0 != wanted {
-        lit.0 = wanted;
-    }
+    lit.set_if_neq(PanelAim(wanted));
 }
 
 /// What the panel is made of, up to its top: the plain cards, or the bar's frame, its crest and
@@ -1702,6 +1708,11 @@ mod tests {
         of.iter().map(|s| s.to_string()).collect()
     }
 
+    /// Where a slot's selections go, whatever they are of.
+    fn places(aims: &Aims) -> BTreeSet<String> {
+        aims.keys().cloned().collect()
+    }
+
     #[test]
     fn submit_is_last_whenever_the_move_may_be_sent_and_stands_for_the_choice_that_ends_the_turn() {
         // Nothing may be sent yet: no Submit, and Pass is a tile like any other.
@@ -1934,7 +1945,7 @@ mod tests {
         let s = &shown.slots;
         // Moving: where from is a click on the board, so its icon lights where its units stand.
         assert_eq!(s[0].press, Press::Aim(0));
-        assert_eq!(s[0].aims, set(&["a", "d"]));
+        assert_eq!(places(&s[0].aims), set(&["a", "d"]));
         // An icon with no picture is its choices, each the picture of its piece: the look's,
         // where the selections name none.
         assert_eq!(s[1].picture.as_deref(), Some("worker.png"));
@@ -1943,7 +1954,7 @@ mod tests {
         // Several choices are opened; one is made.
         assert_eq!(s[3].press, Press::Open(2));
         assert_eq!(s[4].press, Press::Make(act("build")));
-        assert_eq!(s[4].aims, set(&["a", "c"]));
+        assert_eq!(places(&s[4].aims), set(&["a", "c"]));
         assert_eq!(s[4].hint, "Put up a tower.");
         // Nothing to raid: faint, and a click does nothing.
         assert_eq!(s[5].press, Press::Nothing);
@@ -1986,7 +1997,7 @@ mod tests {
             .find(|s| s.key == Key::Choice("storm".into()))
             .expect("a tile for the storm");
         assert_eq!(storm.press, Press::Make(act("storm")));
-        assert_eq!(storm.aims, set(&["e", "f"]));
+        assert_eq!(places(&storm.aims), set(&["e", "f"]));
     }
 
     #[test]
@@ -1997,7 +2008,7 @@ mod tests {
         assert_eq!(labels(&shown.row), ["Call an Imp", "Call-ogre"]);
         assert_eq!(shown.row[0].picture.as_deref(), Some("imp.png"));
         assert_eq!(shown.row[0].press, Press::Make(act("call-imp")));
-        assert_eq!(shown.row[0].aims, set(&["g"]));
+        assert_eq!(places(&shown.row[0].aims), set(&["g"]));
         let aimed = show(Some(&turn), Some(0));
         assert!(aimed.slots[0].on);
         assert!(aimed.row.is_empty(), "nothing to open for a move");
@@ -2011,7 +2022,7 @@ mod tests {
         let call = shown.slots.iter().find(|s| s.key == Key::Icon(2)).unwrap();
         assert!(call.on);
         assert_eq!(call.press, Press::Nothing);
-        assert_eq!(call.aims, set(&["g"]));
+        assert_eq!(places(&call.aims), set(&["g"]));
         assert!(shown.slots.iter().filter(|s| s.on).count() == 1);
 
         // A choice of an icon with no picture stays, chosen, once made.
@@ -2021,7 +2032,7 @@ mod tests {
         let made: Vec<&Slot> = shown.slots.iter().filter(|s| s.on).collect();
         assert_eq!(made.len(), 1);
         assert_eq!(made[0].picture.as_deref(), Some("captain.png"));
-        assert_eq!(made[0].aims, set(&["a"]));
+        assert_eq!(places(&made[0].aims), set(&["a"]));
 
         // Made and waiting to be played, it stays chosen.
         let mut turn = self::turn();
@@ -2054,7 +2065,7 @@ mod tests {
         let shown = show(Some(&turn), None);
         assert_eq!(shown.slots[0].key, Key::Icon(0));
         assert!(shown.slots[0].on);
-        assert_eq!(shown.slots[0].aims, set(&["b"]));
+        assert_eq!(places(&shown.slots[0].aims), set(&["b"]));
     }
 
     /// Moving chosen, a click on an area that could begin a move or a tower begins the move.
@@ -2702,7 +2713,7 @@ mod tests {
             Press::Make(Gesture::piece("worker"))
         );
         assert_eq!(
-            slot(Key::Choice("worker".into())).aims,
+            places(&slot(Key::Choice("worker".into())).aims),
             set(&["a"]),
             "where it leads"
         );
@@ -2894,7 +2905,6 @@ mod tests {
                 may_end: false,
                 state: None,
             });
-            t.choose_alone = true;
             t
         };
         let show =
@@ -3020,7 +3030,7 @@ mod tests {
                 ("Step off", &Press::Nothing, false),
             ]
         );
-        assert_eq!(row[1].aims, ["a".to_string()].into());
+        assert_eq!(places(&row[1].aims), set(&["a"]));
         // Chosen, the piece glows, and a click on it does it: nothing else is lit, and a click
         // elsewhere does nothing.
         turn.prefer = vec!["man".into()];

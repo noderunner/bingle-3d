@@ -1195,7 +1195,6 @@ mod tests {
     fn a_lone_piece_to_give_up_is_one_of_any_and_the_panel_asks_only_what_the_board_cannot() {
         let look = gives();
         let mut t = Turn::new(0);
-        t.choose_alone = true;
         t.answered(Selections {
             seat: 1,
             ply: 0,
