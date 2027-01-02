@@ -133,6 +133,10 @@ Options:
                      (config.toml's vr_trade keeps it)
   --frame-times      log how long a frame takes, and each pass of its drawing on the
                      processor and on the graphics card, every second
+  --telemetry FILE   write what every frame took, and each pass of its drawing, to this
+                     file (JSON, an object a line), with a summary at its end: to
+                     find which frames are slow and why. Nothing is sent anywhere, and
+                     the file names no player, server or game
   --frames N         quit after N frames (for scripts and CI)
   --screenshot PATH  save a PNG of the window at the last frame, then quit
                      (at frame 60 unless --frames says otherwise)
@@ -246,6 +250,8 @@ pub struct Options {
     pub vr_refresh_rate: Option<u32>,
     /// `--frame-times`: log the frame's time and each drawing pass's.
     pub frame_times: bool,
+    /// `--telemetry`: the file every frame is written down in (`telemetry.rs`).
+    pub telemetry: Option<PathBuf>,
     pub help: bool,
     /// `--version`: print `bingle-3d <version>` and quit.
     pub version: bool,
@@ -394,6 +400,7 @@ impl Options {
                 }
                 "--legal-moves" => opts.legal_moves = true,
                 "--frame-times" => opts.frame_times = true,
+                "--telemetry" => opts.telemetry = Some(PathBuf::from(value("a file path")?)),
                 "--showcase" => opts.showcase = true,
                 "--models" => {
                     let v = value("the models to show")?;
@@ -598,6 +605,16 @@ mod tests {
     fn frame_times_are_asked_for() {
         assert!(!parse(&[]).unwrap().frame_times);
         assert!(parse(&["--frame-times"]).unwrap().frame_times);
+    }
+
+    #[test]
+    fn telemetry_names_its_file() {
+        assert_eq!(parse(&[]).unwrap().telemetry, None);
+        assert_eq!(
+            parse(&["--telemetry", "t.jsonl"]).unwrap().telemetry,
+            Some(PathBuf::from("t.jsonl"))
+        );
+        assert!(parse(&["--telemetry"]).is_err());
     }
 
     #[test]

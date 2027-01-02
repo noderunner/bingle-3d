@@ -188,6 +188,7 @@ mod table;
 mod table_size;
 mod tags;
 mod tallies;
+mod telemetry;
 mod test_hand;
 mod test_room;
 mod textures;
@@ -764,5 +765,25 @@ fn main() -> AppExit {
     if let Some(limit) = run_limit::RunLimit::from_options(&opts) {
         app.add_plugins(run_limit::RunLimitPlugin(limit));
     }
-    app.run()
+    let Some(file) = &opts.telemetry else {
+        return app.run();
+    };
+    let writer = match telemetry::Writer::start(file) {
+        Ok(writer) => writer,
+        Err(e) => {
+            eprintln!(
+                "bingle-3d: --telemetry: {} cannot be made: {e}",
+                file.display()
+            );
+            return AppExit::from_code(2);
+        }
+    };
+    app.add_plugins(writer.plugin());
+    #[cfg(feature = "vr")]
+    if in_headset {
+        app.add_systems(First, vr::tell_display.before(telemetry::Begins));
+    }
+    let exit = app.run();
+    writer.finish();
+    exit
 }
