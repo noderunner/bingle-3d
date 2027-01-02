@@ -8,11 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
-use crate::net::api::{GameInfo, SetupCatalog, SetupItem, SetupPreset};
+use crate::net::api::{AreaSlot, GameInfo, SetupCatalog, SetupItem, SetupPreset};
 
 /// The options that name who sits in the seats, and who else may be chosen in the lobby.
 const SEATED: &str = "factions";
 const POOL: &str = "faction-pool";
+
+/// The tab that the items lying on the board are in, which the catalogue lists apart.
+const OTHER: &str = "other";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Picks {
@@ -32,16 +35,30 @@ pub struct Picks {
     swaps: BTreeMap<String, String>,
     /// What the layout seats when nothing else is picked.
     own: Vec<Option<String>>,
+    /// Where the player put each slot of an item that lies on the board, by item and slot. Where it
+    /// may not lie at this table it stays here, as `chosen` does: read `lies`.
+    put: BTreeMap<(String, String), Vec<String>>,
+    /// What the layout's positions are called, by id.
+    names: BTreeMap<String, String>,
 }
 
 impl Picks {
     pub fn new(catalog: SetupCatalog, info: &GameInfo) -> Self {
-        let mut picks = Picks {
-            catalog,
-            ..Default::default()
-        };
-        picks.fit(info);
+        let mut picks = Picks::default();
+        picks.relay(catalog, info);
         picks
+    }
+
+    /// The table is another layout, with a catalogue of its own. An item that lies on the board is
+    /// offered with the others, once the catalogue says where it may lie.
+    pub fn relay(&mut self, mut catalog: SetupCatalog, info: &GameInfo) {
+        let tokens = std::mem::take(&mut catalog.tokens).into_iter();
+        let tokens = tokens.filter(|i| !i.slots.is_empty() && !i.areas.is_empty());
+        if let Some(tab) = catalog.tabs.iter_mut().find(|t| t.id == OTHER) {
+            tab.items.extend(tokens);
+        }
+        self.catalog = catalog;
+        self.fit(info);
     }
 
     /// What can sit in a seat.
@@ -60,6 +77,8 @@ impl Picks {
     /// The table is another layout: who sits stays as far as there are seats, and new seats take
     /// the spare ones, then the layout's own, then any.
     pub fn fit(&mut self, info: &GameInfo) {
+        let positions = info.board.positions.iter();
+        self.names = positions.map(|p| (p.id.clone(), p.name.clone())).collect();
         self.own = info
             .seats
             .iter()
@@ -140,6 +159,79 @@ impl Picks {
             *open = Some(id.to_string());
         } else {
             self.spare.push(id.to_string());
+        }
+    }
+
+    /// The positions a slot of this item may lie on at this table.
+    fn areas<'a>(&self, item: &'a SetupItem) -> impl Iterator<Item = &'a String> {
+        let barred: BTreeSet<&String> = (item.barred.iter())
+            .filter(|(who, _)| self.may_sit(who))
+            .flat_map(|(_, areas)| areas)
+            .collect();
+        item.areas.iter().filter(move |a| !barred.contains(a))
+    }
+
+    /// Where each slot of this item lies, in the slots' order: where the player put it, as far as
+    /// it may lie there, or else on the first position that is free. No two lie on one.
+    pub fn lies<'a>(&self, item: &'a SetupItem) -> Vec<(&'a AreaSlot, Vec<String>)> {
+        let mut free: Vec<&String> = self.areas(item).collect();
+        let mut take = |want: &String| -> Option<String> {
+            let at = free.iter().position(|a| *a == want)?;
+            Some(free.remove(at).clone())
+        };
+        let mut lies: Vec<(&AreaSlot, Vec<String>)> = (item.slots.iter())
+            .map(|slot| {
+                let put = self.put.get(&(item.id.clone(), slot.id.clone()));
+                let here = put.into_iter().flatten().filter_map(&mut take);
+                (slot, here.take(slot.max.max(1)).collect())
+            })
+            .collect();
+        let mut free = free.into_iter();
+        for (_, here) in lies.iter_mut().filter(|(_, here)| here.is_empty()) {
+            here.extend(free.next().cloned());
+        }
+        lies
+    }
+
+    /// The positions this slot of an item lies on or may be put on, each with what it is called and
+    /// whether it lies there.
+    pub fn choices<'a>(&'a self, item: &'a SetupItem, slot: &str) -> Vec<(&'a str, &'a str, bool)> {
+        let lies = self.lies(item);
+        let holds = |area: &String| lies.iter().find(|(_, here)| here.contains(area));
+        self.areas(item)
+            .filter(|a| holds(a).is_none_or(|(s, _)| s.id == slot))
+            .map(|a| {
+                let name = self.names.get(a).filter(|n| !n.is_empty()).unwrap_or(a);
+                (a.as_str(), name.as_str(), holds(a).is_some())
+            })
+            .collect()
+    }
+
+    /// Puts this slot of an item on a position as well, or takes it off one that is not its last.
+    /// One that lies on as many as it may leaves the first it was put on.
+    pub fn put(&mut self, item: &str, slot: &str, area: &str) {
+        let Some(item) = self.item(item) else { return };
+        if !self.choices(item, slot).iter().any(|(a, ..)| *a == area) {
+            return;
+        }
+        let id = item.id.clone();
+        let lies: Vec<(String, usize, Vec<String>)> = (self.lies(item).into_iter())
+            .map(|(s, here)| (s.id.clone(), s.max.max(1), here))
+            .collect();
+        for (s, most, mut here) in lies {
+            if s == slot {
+                match here.iter().position(|a| a == area) {
+                    Some(at) if here.len() > 1 => {
+                        here.remove(at);
+                    }
+                    Some(_) => {}
+                    None => {
+                        here.push(area.to_string());
+                        here.drain(..here.len().saturating_sub(most));
+                    }
+                }
+            }
+            self.put.insert((id.clone(), s), here);
         }
     }
 
@@ -246,7 +338,16 @@ impl Picks {
     pub fn all_options(&self, pool: bool) -> Value {
         let mut out = Map::new();
         for item in self.added() {
-            if item.value.is_empty() {
+            if !item.slots.is_empty() {
+                let lies = self.lies(item).into_iter().map(|(slot, here)| {
+                    let here = match here.as_slice() {
+                        [one] => json!(one),
+                        _ => json!(here),
+                    };
+                    (slot.id.clone(), here)
+                });
+                out.insert(item.option.clone(), Value::Object(lies.collect()));
+            } else if item.value.is_empty() {
                 out.insert(item.option.clone(), json!(true));
             } else if let Value::Array(list) =
                 out.entry(item.option.clone()).or_insert_with(|| json!([]))
@@ -303,13 +404,31 @@ impl Picks {
             .items()
             .filter(|i| !is_faction(i))
             .filter(|i| {
-                if i.value.is_empty() {
+                if !i.slots.is_empty() {
+                    options[&i.option]
+                        .as_object()
+                        .is_some_and(|o| !o.is_empty())
+                } else if i.value.is_empty() {
                     options[&i.option] == json!(true)
                 } else {
                     list(&i.option).contains(&i.value)
                 }
             })
             .map(|i| i.id.clone())
+            .collect();
+        self.put = self
+            .items()
+            .flat_map(|i| i.slots.iter().map(move |slot| (i, slot)))
+            .filter_map(|(i, slot)| {
+                let here = match &options[&i.option][&slot.id] {
+                    Value::String(one) => vec![one.clone()],
+                    Value::Array(all) => (all.iter())
+                        .filter_map(|a| a.as_str().map(str::to_string))
+                        .collect(),
+                    _ => return None,
+                };
+                Some(((i.id.clone(), slot.id.clone()), here))
+            })
             .collect();
         self.swaps = self
             .catalog
@@ -336,6 +455,11 @@ impl Picks {
         } else {
             String::new()
         }
+    }
+
+    /// The items picked that lie on the board.
+    pub fn laid(&self) -> impl Iterator<Item = &SetupItem> {
+        self.added().filter(|i| !i.slots.is_empty())
     }
 
     /// Everything picked, those who sit first, in seat order.
@@ -560,6 +684,151 @@ pub(crate) mod tests {
             p.shuffle(below);
             assert!(p.complete() && !p.picked(p.item("imp").unwrap()));
         }
+    }
+
+    /// The usual catalogue with two items that lie on the board: a well on one position, not where
+    /// the owl or the bees begin, and mist that comes to up to two while another position is clear.
+    fn lying() -> Picks {
+        let mut catalog = catalog();
+        catalog.tabs[2].id = "other".into();
+        catalog.tokens = serde_json::from_value(json!([
+            {"kind": "rule", "id": "well", "name": "Well", "option": "well",
+                "slots": [{"id": "well", "label": "Well"}],
+                "areas": ["hill", "lake", "moor", "wood"],
+                "barred": {"owl": ["hill"], "bee": ["lake"]}},
+            {"kind": "rule", "id": "mist", "name": "Mist", "option": "mist",
+                "slots": [{"id": "clear", "label": "Clear"}, {"id": "mist", "label": "Mist", "max": 2}],
+                "areas": ["hill", "lake", "moor", "wood"]},
+            {"kind": "rule", "id": "nowhere", "name": "Nowhere", "option": "nowhere",
+                "slots": [{"id": "it", "label": "It"}]}]))
+        .unwrap();
+        Picks::new(catalog, &houses())
+    }
+
+    fn houses() -> GameInfo {
+        let mut info = info("houses", &["Owl", "Elk", "Cat"]);
+        let positions = [
+            ("hill", "The Hill"),
+            ("lake", ""),
+            ("moor", "Moor"),
+            ("wood", "Wood"),
+        ];
+        info.board.positions = positions
+            .map(|(id, name)| {
+                serde_json::from_value(json!({"id": id, "x": 0, "y": 0, "name": name})).unwrap()
+            })
+            .to_vec();
+        info
+    }
+
+    #[test]
+    fn what_lies_on_the_board_is_offered_with_the_rest_once_it_is_known_where_it_may_lie() {
+        let p = lying();
+        let ids: Vec<&str> = p.catalog.tabs[2]
+            .items
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect();
+        assert_eq!(ids, ["fog", "well", "mist"]);
+        assert_eq!(
+            p.options(true),
+            None,
+            "and is not in the game unless it is picked"
+        );
+    }
+
+    #[test]
+    fn what_lies_on_the_board_has_a_position_from_the_start_and_no_two_slots_the_same() {
+        let mut p = lying();
+        p.toggle("well");
+        p.toggle("mist");
+        assert_eq!(p.tally("other"), " 2");
+        let laid: Vec<&str> = p.laid().map(|i| i.id.as_str()).collect();
+        assert_eq!(laid, ["well", "mist"]);
+        let options = p.options(true).unwrap();
+        assert_eq!(
+            options["well"],
+            json!({"well": "lake"}),
+            "the owl begins on the hill"
+        );
+        assert_eq!(options["mist"], json!({"clear": "hill", "mist": "lake"}));
+        // What the other slot has is not offered, and is not taken from it.
+        let mist = p.item("mist").unwrap();
+        let clear = p.choices(mist, "clear");
+        assert_eq!(
+            clear
+                .iter()
+                .map(|(_, name, on)| (*name, *on))
+                .collect::<Vec<_>>(),
+            [("The Hill", true), ("Moor", false), ("Wood", false)]
+        );
+        p.put("mist", "clear", "lake");
+        assert_eq!(p.all_options(true), options);
+    }
+
+    #[test]
+    fn a_slot_goes_where_it_is_put_and_one_of_several_goes_on_and_off() {
+        let mut p = lying();
+        p.toggle("mist");
+        let now = |p: &Picks| p.all_options(true)["mist"].clone();
+        p.put("mist", "clear", "wood");
+        assert_eq!(
+            now(&p),
+            json!({"clear": "wood", "mist": "lake"}),
+            "the other stays"
+        );
+        p.put("mist", "mist", "moor");
+        assert_eq!(now(&p), json!({"clear": "wood", "mist": ["lake", "moor"]}));
+        p.put("mist", "mist", "hill");
+        assert_eq!(
+            now(&p),
+            json!({"clear": "wood", "mist": ["moor", "hill"]}),
+            "two at the most"
+        );
+        p.put("mist", "mist", "moor");
+        p.put("mist", "mist", "hill");
+        assert_eq!(
+            now(&p),
+            json!({"clear": "wood", "mist": "hill"}),
+            "and one at the least"
+        );
+    }
+
+    #[test]
+    fn a_position_a_faction_bars_is_left_while_it_may_sit_there() {
+        let mut p = lying();
+        p.toggle("well");
+        let now = |p: &Picks| p.all_options(true)["well"]["well"].clone();
+        assert_eq!(now(&p), "lake");
+        p.put("well", "well", "hill");
+        assert_eq!(now(&p), "lake", "the owl bars it");
+        p.put("well", "well", "lake");
+        p.toggle("bee");
+        assert_eq!(now(&p), "moor", "one the players may choose bars it too");
+        p.toggle("bee");
+        assert_eq!(now(&p), "lake", "and it is back where it was put");
+    }
+
+    #[test]
+    fn a_saved_setup_lays_things_where_they_were() {
+        let mut p = lying();
+        p.toggle("well");
+        p.toggle("mist");
+        p.put("well", "well", "wood");
+        p.put("mist", "mist", "wood");
+        let saved = p.all_options(true);
+        let mut q = lying();
+        q.toggle("fog");
+        q.apply(&saved, &houses());
+        assert_eq!(q.all_options(true), saved);
+        // Where a layout has no such position, it lies on another.
+        q.apply(&json!({"well": {"well": "sea"}, "mist": {}}), &houses());
+        assert_eq!(q.options(true).unwrap()["well"], json!({"well": "lake"}));
+        assert_eq!(
+            q.laid().count(),
+            1,
+            "an option with no slot said is not chosen"
+        );
     }
 
     #[test]

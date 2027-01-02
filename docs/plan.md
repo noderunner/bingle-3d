@@ -209,6 +209,11 @@ README, this plan, `.gitignore`.
   `/api/setup-profiles`, both by family. The picks are sent as `options`. Besides: *You too* (a
   seat more for this player), real time and its warnings, a start at a set time, who can find it,
   and the host's start.
+- What lies on the board where the players say (issue #433: the catalog's `tokens`, each with
+  `slots`) is picked with the rest, under *Other*. Once it is, the form has a row of the positions
+  each slot may lie on, as the catalog says them (`areas`, less those `barred` by a faction that may
+  sit here): one is chosen from the start, so a game can be made at once, and no two slots have the
+  same. From a server whose catalog does not say where they may lie, they are not offered.
 - *All bots, to watch* seats a bot in every seat, at any size of table, and this client watches
   (`POST /api/bot-matches` with `bots` and `options`, API 1.50). A match of two is still asked for
   as `bot_a` and `bot_b`, which every server reads.

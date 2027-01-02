@@ -1038,6 +1038,9 @@ pub struct SetupCatalog {
     /// The option that puts one thing in another's place.
     #[serde(default)]
     pub swaps: Option<SetupSwaps>,
+    /// More items, each with `slots`: what lies on the board where the player says.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub tokens: Vec<SetupItem>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -1050,7 +1053,8 @@ pub struct SetupTab {
 }
 
 /// One thing a table can have. It is chosen by its `option`: a list that holds `value`, or
-/// true where it has none.
+/// true where it has none; or, of one with `slots` (an option of the kind `area-choice`), the
+/// position each lies on, by the slot's id.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct SetupItem {
     pub id: String,
@@ -1079,6 +1083,24 @@ pub struct SetupItem {
     /// The factions it cannot be had beside, by id.
     #[serde(default, deserialize_with = "null_as_default")]
     pub without: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub slots: Vec<AreaSlot>,
+    /// The positions of this layout that its slots may lie on, and those of them that they may not
+    /// beside a faction, by its id.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub areas: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub barred: BTreeMap<String, Vec<String>>,
+}
+
+/// What of an item lies on a position, or on up to `max` different ones.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AreaSlot {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub max: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
