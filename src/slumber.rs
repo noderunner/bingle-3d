@@ -45,7 +45,7 @@ use crate::cast::{Faces, Looker};
 use crate::environment::{Chosen, Environments};
 use crate::masque::counted;
 use crate::plot::{Plot, Plots};
-use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, linear, smooth};
+use crate::sea::{CUT, Element, Rising, Shared, Swell, about_its_foot, chance, linear, smooth};
 use crate::umbra::scene_material;
 
 const STONES_SHADER: &str = "shaders/slumber_stones.wesl";
@@ -548,12 +548,13 @@ fn sheets() -> Mesh {
             }
         }
     }
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 // --- The scene -------------------------------------------------------------------------------

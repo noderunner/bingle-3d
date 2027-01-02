@@ -45,7 +45,7 @@ use crate::net::{MovePace, Paced, WatchStatus};
 use crate::pace::Pace;
 use crate::play::Spot;
 use crate::rig;
-use crate::sea::{CUT, Shared, Swell, chance, linear, smooth};
+use crate::sea::{CUT, Shared, Swell, about_its_foot, chance, linear, smooth};
 use crate::sounds::{Hush, Own};
 use crate::umbra::scene_material;
 
@@ -265,14 +265,15 @@ fn air() -> Mesh {
         quad([[star as f32, 0.0, 0.0]; 2], 3.0, chance(200 + star));
     }
     quad([[0.0; 3]; 2], 4.0, 0.0);
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, own)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, kinds)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 /// The ground it lies on: the outline of each area (x, z from the middle of the map) and how high that
@@ -875,6 +876,7 @@ mod tests {
     #[test]
     fn there_is_a_star_for_each_sign_and_a_stream_for_each_position() {
         let mesh = air();
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO, "where it stands");
         let Some(bevy::mesh::VertexAttributeValues::Float32x2(kinds)) =
             mesh.attribute(Mesh::ATTRIBUTE_UV_1)
         else {

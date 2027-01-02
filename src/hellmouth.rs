@@ -55,7 +55,9 @@ use crate::environment::{Chosen, Environments};
 use crate::masque::counted;
 use crate::plot::{Plot, Plots};
 use crate::rig::Rigs;
-use crate::sea::{CUT, Element, Raises, Rising, Shared, Swell, chance, linear, smooth};
+use crate::sea::{
+    CUT, Element, Raises, Rising, Shared, Swell, about_its_foot, chance, linear, smooth,
+};
 use crate::umbra::scene_material;
 
 const STONE_SHADER: &str = "shaders/hellmouth_stone.wesl";
@@ -492,7 +494,7 @@ impl Shape {
 
     fn mesh(self) -> Mesh {
         let indices = (0..self.at.len() as u32).collect();
-        Mesh::new(
+        let mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
         )
@@ -500,7 +502,8 @@ impl Shape {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.faces)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.kinds)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, self.own)
-        .with_inserted_indices(Indices::U32(indices))
+        .with_inserted_indices(Indices::U32(indices));
+        about_its_foot(mesh)
     }
 }
 
@@ -1217,6 +1220,7 @@ mod tests {
     #[test]
     fn its_mesh_says_what_each_of_it_is() {
         let mesh = works();
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO, "where it stands");
         let (
             Some(VertexAttributeValues::Float32x3(at)),
             Some(VertexAttributeValues::Float32x3(faces)),

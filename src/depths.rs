@@ -50,7 +50,7 @@ use crate::hand::{Hands, Rest};
 use crate::net::api::PieceOnBoard;
 use crate::plot::Plots;
 use crate::rig;
-use crate::sea::{CUT, Element, Rising, Shared, Swell, linear, quads, smooth};
+use crate::sea::{CUT, Element, Rising, Shared, Swell, about_its_foot, linear, quads, smooth};
 use crate::umbra::scene_material;
 
 const WATER_SHADER: &str = "shaders/depths_water.wesl";
@@ -931,14 +931,15 @@ fn pipe() -> Mesh {
             indices.extend([a, c, b, b, c, d]);
         }
     }
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; at.len()])
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 /// Gives a scene that has just begun its parts, none of them to be seen yet.

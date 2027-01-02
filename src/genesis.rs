@@ -51,7 +51,9 @@ use crate::cast::{self, Cast, Cut, Cutter, Faces, Looker, UNSEEN};
 use crate::environment::{Chosen, Environments};
 use crate::mire::{Place, stood};
 use crate::plot::{Plot, Plots};
-use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, floor_from, linear, quads, smooth};
+use crate::sea::{
+    CUT, Element, Rising, Shared, Swell, about_its_foot, chance, floor_from, linear, quads, smooth,
+};
 use crate::umbra::scene_material;
 
 const SLIME_SHADER: &str = "shaders/genesis_slime.wesl";
@@ -693,14 +695,15 @@ fn faces() -> Mesh {
             }
         }
     }
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, of)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, on)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 /// How many bubbles there are in the slime, gobs of it thrown up, and specks that rise and are drawn in.
@@ -1320,14 +1323,15 @@ mod tests {
             else {
                 panic!("which each corner is of");
             };
+            let of = &of[..crate::sea::drawn(mesh)];
             let mut all: Vec<_> = of.iter().map(|k| (k[0] as usize, k[1] as usize)).collect();
-            assert!(mesh.indices().unwrap().iter().all(|i| i < all.len()));
             all.dedup();
             all
         };
         assert_eq!(of(&balls()), (0..CELLS).map(|i| (i, 0)).collect::<Vec<_>>());
         let both: Vec<_> = (0..MOST).flat_map(|i| [(i, 0), (i, 1)]).collect();
         assert_eq!(of(&faces()), both);
+        assert_eq!(crate::sea::middle(&faces()), Vec3::ZERO, "where it stands");
     }
 
     #[test]

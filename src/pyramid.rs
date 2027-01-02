@@ -40,7 +40,9 @@ use crate::air::{AirMaterial, Airs};
 use crate::cast::{Faces, Looker};
 use crate::environment::{Chosen, Environments};
 use crate::plot::Plots;
-use crate::sea::{CUT, Element, Rising, Shared, Swell, chance, linear, quads, smooth};
+use crate::sea::{
+    CUT, Element, Rising, Shared, Swell, about_its_foot, chance, linear, quads, smooth,
+};
 use crate::umbra::scene_material;
 
 const GROUND_SHADER: &str = "shaders/pyramid_ground.wesl";
@@ -270,7 +272,7 @@ fn blocks() -> Mesh {
         }
     }
     let indices = (0..at.len() as u32).collect();
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
@@ -280,7 +282,8 @@ fn blocks() -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, order)
     .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, whole)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, shards)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 /// How far the pyramid's foot reaches to each side and how high it is, round a piece that reaches so far and
@@ -666,12 +669,14 @@ mod tests {
     #[test]
     fn its_walls_are_covered_by_their_blocks_and_each_shard_is_a_part_of_one() {
         let mesh = blocks();
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO, "where it stands");
         let floats = |id| match mesh.attribute(id) {
             Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
             _ => panic!("no such numbers"),
         };
         let at: Vec<Vec3> = floats(Mesh::ATTRIBUTE_POSITION)
             .into_iter()
+            .take(crate::sea::drawn(&mesh))
             .map(Vec3::from)
             .collect();
         // On the walls, all of them: a pyramid's four, each as large as a triangle 2 wide and √2 high.

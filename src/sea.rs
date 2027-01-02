@@ -48,7 +48,7 @@ use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
-use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPipeline, MaterialPipelineKey};
 use bevy::picking::Pickable;
 use bevy::prelude::*;
@@ -1087,6 +1087,52 @@ fn drops() -> Mesh {
     quads(&DROPS)
 }
 
+/// A mesh whose positions are numbers that its shader places it by, and no places, with its box about
+/// nothing: two corners more, which no triangle has, say so. Bevy draws what is seen through in the order
+/// of the middles of the meshes' boxes, each material's bias added, and such a box's middle, which is
+/// nowhere, would have it drawn before or after the rest of its scene by which way the camera looks.
+pub fn about_its_foot(mut mesh: Mesh) -> Mesh {
+    let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        return mesh;
+    };
+    let far = at
+        .iter()
+        .fold(Vec3::ZERO, |far, p| far.max(Vec3::from_array(*p).abs()));
+    for (attribute, values) in mesh.attributes_mut() {
+        match values {
+            VertexAttributeValues::Float32x3(all)
+                if attribute.id == Mesh::ATTRIBUTE_POSITION.id =>
+            {
+                all.extend([far.to_array(), (-far).to_array()]);
+            }
+            VertexAttributeValues::Float32x2(all) => all.extend([[0.0; 2]; 2]),
+            VertexAttributeValues::Float32x3(all) => all.extend([[0.0; 3]; 2]),
+            VertexAttributeValues::Float32x4(all) => all.extend([[0.0; 4]; 2]),
+            other => unreachable!("no scene's mesh has {other:?}"),
+        }
+    }
+    mesh
+}
+
+/// Where a mesh is for the order things are drawn in: the middle of its box.
+#[cfg(test)]
+pub fn middle(mesh: &Mesh) -> Vec3 {
+    let Some(VertexAttributeValues::Float32x3(at)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    else {
+        panic!("positions");
+    };
+    let at = || at.iter().map(|p| Vec3::from_array(*p));
+    let (low, high) = (at().reduce(Vec3::min), at().reduce(Vec3::max));
+    (low.unwrap() + high.unwrap()) / 2.0
+}
+
+/// How many corners a mesh is drawn by: all but those that say how far it reaches ([`about_its_foot`]).
+#[cfg(test)]
+pub fn drawn(mesh: &Mesh) -> usize {
+    mesh.indices().unwrap().iter().max().unwrap() + 1
+}
+
 /// So many quads of each kind, as `drops` has them.
 pub fn quads(kinds_of: &[u32]) -> Mesh {
     let count: u32 = kinds_of.iter().sum();
@@ -1108,14 +1154,15 @@ pub fn quads(kinds_of: &[u32]) -> Mesh {
             n += 1;
         }
     }
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, own)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, kinds)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 /// The crooked line a stroke of lightning takes from `from` down to `to`, halved `HALVINGS`
@@ -1775,13 +1822,33 @@ impl Plugin for SeaSystems {
 mod tests {
     use super::*;
     use crate::appearance::{Appearance, Appearances};
-    use bevy::mesh::VertexAttributeValues;
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
     /// Every moment of a storm, a hundredth of a second apart.
     fn moments() -> impl Iterator<Item = f32> {
         (0..=(LENGTH * 100.0) as u32).map(|i| i as f32 / 100.0)
+    }
+
+    /// Bevy orders what is seen through by the middles of the meshes' boxes: one whose positions are only
+    /// numbers is to be where its scene stands, and every corner it is drawn by as it was.
+    #[test]
+    fn a_mesh_of_numbers_is_ordered_by_where_its_scene_stands() {
+        let corners = |mesh: &Mesh| match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(at)) => at.clone(),
+            _ => panic!("positions"),
+        };
+        let (mesh, drawn) = (quads(&[5, 9]), 4 * 14);
+        assert_eq!(super::drawn(&mesh), drawn);
+        assert_eq!(middle(&mesh), Vec3::ZERO);
+        assert_eq!(corners(&mesh).len(), drawn + 2);
+        assert!(mesh.indices().unwrap().iter().all(|i| i < drawn));
+        for (attribute, values) in mesh.attributes() {
+            assert_eq!(values.len(), drawn + 2, "{}", attribute.name);
+        }
+        let before = corners(&mesh);
+        let again = about_its_foot(mesh);
+        assert_eq!(corners(&again)[..drawn], before[..drawn]);
     }
 
     #[test]

@@ -31,7 +31,7 @@ use bevy::shader::ShaderRef;
 
 use crate::graphics::HeadsetRun;
 use crate::plot::Plot;
-use crate::sea::{Rising, Shared};
+use crate::sea::{Rising, Shared, about_its_foot};
 
 const AIR_SHADER: &str = "shaders/air.wesl";
 
@@ -213,13 +213,14 @@ fn slices(many: u32) -> Mesh {
         }
         indices.extend([0, 1, 2, 0, 2, 3].map(|k| 4 * i + k));
     }
-    Mesh::new(
+    let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, which)
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, corners)
-    .with_inserted_indices(Indices::U32(indices))
+    .with_inserted_indices(Indices::U32(indices));
+    about_its_foot(mesh)
 }
 
 pub struct AirPlugin;
@@ -258,6 +259,8 @@ mod tests {
             .collect();
         assert_eq!(drawn.len(), 18);
         assert!(drawn.is_sorted() && drawn[0] == 0.0 && drawn[17] == 2.0);
+        // Or it is drawn before or after the rest of its scene by which way the camera looks.
+        assert_eq!(crate::sea::middle(&mesh), Vec3::ZERO);
     }
 
     #[test]
