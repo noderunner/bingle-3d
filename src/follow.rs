@@ -349,6 +349,8 @@ struct Seen {
     position: Position,
     /// The move (its seat and impulse) the camera last followed somewhere of its own.
     followed: Option<(u32, u64)>,
+    /// Whether the camera has been sent to what is struck before the next stage (`strike.rs`).
+    struck: bool,
 }
 
 /// Where things are on the table and in the window, to frame them.
@@ -386,6 +388,19 @@ fn room(places: usize, told: bool, about: bool) -> f32 {
         _ if told => BANNER_ROOM,
         _ => 1.0,
     }
+}
+
+/// A camera that frames places as a stage of a move shows them, from that much further off and clear of the
+/// banner that tells of it.
+fn with_room(
+    mut to: OrbitCamera,
+    places: usize,
+    told: bool,
+    about: bool,
+    reach: f32,
+) -> OrbitCamera {
+    to.radius = (to.radius * room(places, told, about)).min(reach);
+    if told { lower(to, UNDER_BANNER) } else { to }
 }
 
 /// A camera that sees what `to` looks at so much lower in the window (a share of its height): it looks
@@ -635,7 +650,7 @@ fn map_back(zoom: &mut Option<ResMut<MapZoom>>) {
     reason = "a system takes what it reads as parameters"
 )]
 fn follow(
-    on: Res<CameraFollows>,
+    (on, strikes): (Res<CameraFollows>, Option<Res<crate::strike::Strikes>>),
     watch: Res<WatchStatus>,
     appearances: Res<Appearances>,
     (start, aimed): (Res<StartView>, Res<StartAim>),
@@ -715,6 +730,24 @@ fn follow(
         .is_some_and(|s| s.told == told && s.moves == moves);
     if unchanged {
         *seen = previous;
+        // What is on its way down to an area, which the table waits for (`strike.rs`), is seen land.
+        if let Some(seen) = seen.as_mut().filter(|s| !s.struck)
+            && let Some(tick) = told
+            && let Some(strikes) = &strikes
+            && let coming @ [_, ..] = strikes.coming((watch.id(), tick))
+        {
+            seen.struck = true;
+            let aim = Aim::Areas(coming.to_vec());
+            if on.0
+                && !scripted
+                && let Some(found) = places.found(table, &aim, zoom.as_deref_mut())
+            {
+                let now = cameras.iter().next().copied().unwrap_or_default();
+                let to = framing(&found, now, places.closest.0, places.reach.0);
+                let told = banners.as_ref().is_none_or(|on| on.0);
+                glide.to(with_room(to, found.len(), told, true, places.reach.0));
+            }
+        }
         return;
     }
     let mut followed = previous.as_ref().and_then(|s| s.followed);
@@ -856,11 +889,8 @@ fn follow(
                         if staged.is_some() || hangs {
                             let told = banners.as_ref().is_none_or(|on| on.0);
                             let throws = staged.is_some_and(|s| s.throws());
-                            to.radius *= room(found.len(), told, throws || hangs);
-                            to.radius = to.radius.min(places.reach.0);
-                            if told {
-                                to = lower(to, UNDER_BANNER);
-                            }
+                            let about = throws || hangs;
+                            to = with_room(to, found.len(), told, about, places.reach.0);
                         }
                         debug!("seen from {:.3} m, {closest:.3} at the nearest", to.radius);
                         glide.to(to);
@@ -876,6 +906,7 @@ fn follow(
         moves,
         position: table.state.state.clone(),
         followed,
+        struck: false,
     });
 }
 

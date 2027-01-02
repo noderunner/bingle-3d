@@ -489,7 +489,8 @@ use crate::net::api::SeatDef;
 /// - 109: a piece's `depths`, and the moments `sinks` and `surges` of its `clips` (2026-12-31): a client that
 ///   reads only 108 would refuse the key.
 /// - 110: a piece's `hellmouth` (2026-12-31): a client that reads only 109 would refuse the key.
-pub const FORMAT: u32 = 110;
+/// - 111: `[board.areas.pit.strike]` (2027-01-02): a client that reads only 110 would refuse the key.
+pub const FORMAT: u32 = 111;
 
 /// The most icons an action panel may have (`ActionPanelLook::icons`).
 pub const MOST_ICONS: usize = 16;
@@ -5690,6 +5691,36 @@ pub struct AreaPit {
     pub deep: Option<f32>,
     /// What is heard as a move burns an area away; silent without.
     pub sound: Option<String>,
+    /// (format 111) An area burnt away while it is played is struck from above first (`strike.rs`): a
+    /// short, thick beam of molten rock comes down on it and bursts, and the pit opens from there.
+    /// Without it a pit only opens. Not for a player whose pieces are still.
+    pub strike: Option<AreaStrike>,
+}
+
+/// What an area that burns away is struck with (`AreaPit::strike`): what is heard of it.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AreaStrike {
+    pub sounds: StrikeSounds,
+}
+
+/// What is heard as an area is struck: as the ground glows and the heat gathers over it, and as the beam
+/// comes down, a fifth of a second before it bursts (`strike::FALLS`); silent without.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct StrikeSounds {
+    pub gathers: Option<String>,
+    pub falls: Option<String>,
+}
+
+impl StrikeSounds {
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        [&self.gathers, &self.falls].into_iter().flatten()
+    }
+
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        [&mut self.gathers, &mut self.falls].into_iter().flatten()
+    }
 }
 
 impl AreaPit {
@@ -6610,6 +6641,10 @@ fn pit_problems(pit: &AreaPit, areas: &AreasLook) -> Vec<String> {
     if let Some(file) = pit.sound.as_ref().filter(|f| !assets::exists(f)) {
         out.push(format!("board: a pit: no sound {file}"));
     }
+    let struck = pit.strike.iter().flat_map(|s| s.sounds.files());
+    for file in struck.filter(|f| !assets::exists(f)) {
+        out.push(format!("board: a pit's strike: no sound {file}"));
+    }
     let metres = pit.deep_metres(areas.size[0] / areas.canvas[0]);
     if !PITS.contains(&metres) {
         out.push(format!(
@@ -7136,7 +7171,10 @@ impl Appearance {
             out.extend(areas.layers.iter_mut().filter_map(|l| l.icon.as_mut()));
             out.extend(areas.pieces.iter_mut().filter_map(|p| p.icon.as_mut()));
             out.extend(areas.ice.as_mut().and_then(|i| i.sound.as_mut()));
-            out.extend(areas.pit.as_mut().and_then(|p| p.sound.as_mut()));
+            if let Some(pit) = &mut areas.pit {
+                out.extend(pit.sound.as_mut());
+                out.extend(pit.strike.iter_mut().flat_map(|s| s.sounds.files_mut()));
+            }
             out.extend(areas.landmarks.values_mut().map(|l| &mut l.model));
             out.extend(areas.globe.as_mut().map(|g| &mut g.model));
         }
@@ -8412,6 +8450,29 @@ mod tests {
         let mut heard = burnt("badge = \"burnt\"\nsound = \"sounds/none.ogg\"").unwrap();
         assert_eq!(heard.problems(), ["board: a pit: no sound sounds/none.ogg"]);
         assert!(heard.files_mut().iter().any(|f| *f == "sounds/none.ogg"));
+        // And struck from above first, which is heard as well.
+        assert_eq!(pit.strike, None);
+        let struck = |said: &str| {
+            burnt(&format!(
+                "badge = \"burnt\"\n\n[board.areas.pit.strike]\n{said}"
+            ))
+        };
+        let silent = struck("").unwrap();
+        assert!(silent.problems().is_empty(), "{:?}", silent.problems());
+        let pit = silent.board.areas().unwrap().pit.clone().unwrap();
+        assert_eq!(pit.strike, Some(AreaStrike::default()));
+        let mut heard =
+            struck("sounds = { gathers = \"sounds/thump.ogg\", falls = \"sounds/none.ogg\" }")
+                .unwrap();
+        assert_eq!(
+            heard.problems(),
+            ["board: a pit's strike: no sound sounds/none.ogg"]
+        );
+        let files: Vec<String> = heard.files_mut().into_iter().map(|f| f.clone()).collect();
+        for file in ["sounds/thump.ogg", "sounds/none.ogg"] {
+            assert!(files.iter().any(|f| f == file), "{file}");
+        }
+        assert!(struck("color = \"red\"").is_err());
         assert_eq!(
             burnt("badge = \" \"").unwrap().problems(),
             ["board: a pit with no badge"]

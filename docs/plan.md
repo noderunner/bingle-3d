@@ -3435,6 +3435,7 @@ what the rulebook has settled about it, and so on. It had listed the seat's deta
   area lies from its outline, as the ice's does. As the badge comes, the pit opens from the area's
   middle in three seconds, the ground blackening and cracking ahead of its edge, with the look's
   sound; its fire then cools to a glow. A piece the badge has (`[badges]`) stands at its mouth.
+  Since format 111 such an area may be struck from above first (`strike.rs`, decision 61).
 - **Not done**: a search over the codex; the codex anywhere but on a seat's card or that line (the action panel's
   card of words could lead to a page); a game without a status board, whose panel keeps its plain
   card; a headset, where the card is with the board on the screen across the table, unseen during
@@ -5477,3 +5478,18 @@ Proposed 2026-12-20, for the maintainer to settle (issue #132, and a build after
       private folder it is 3.7 s, most of it the reading of that folder before the window shows, where it took
       14.3 s, and the late frames after the first four come to 0.1 s in place of 0.8 to 1.7: no more than without
       the folder.
+61. **An area that burns away is struck from above first** (look format 111, 2027-01-02; asked for by the maintainer:
+    "a short, thick beam of energized lava that hits the area from above and an explosion in the area", then the pit
+    as it was). `[board.areas.pit.strike]`, `strike.rs`: for 0.9 s the ground glows and cracks and sparks are drawn up
+    from it, a beam of lava with arcs round it comes down in 0.2 s and pours for less than one, and where it lands a
+    burst of fire, sparks and gobs of lava turns to smoke over the pit that opens under it. The look gives two sounds,
+    one for what gathers and one for the beam; the pit keeps its own.
+    **The table waits for the beam, the pit does not**: the pit opens by the view's badge, and those that stood there
+    go by the same change, so what is held back is that change (`stages::run`), 1.1 s, and nothing of the pit or of
+    how a piece leaves was touched. What was turned down: the pit opening late by a clock of its own (the pieces would
+    have been gone before anything hit them, or needed a hold of their own), and a stage set for it as for a piece
+    that awakens (the map would be zoomed and darkened for every area lost, for something meant to be short).
+    **It is a scene of its own and not one of `Rising`'s**, which has one place at a time: several areas may burn away
+    at once, and each is struck. The camera, where it follows the others' moves, goes to what is about to be struck.
+    A game with no stages, or a player who will not wait, sees the beam fall as the pit opens.
+    **Nothing flashes** (tested): its light takes more than a fifth of a second to come, and goes once.

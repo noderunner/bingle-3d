@@ -183,6 +183,7 @@ mod stages;
 mod status_board;
 mod stock;
 mod stone_slate;
+mod strike;
 mod supply;
 mod table;
 mod table_size;
@@ -585,7 +586,12 @@ fn main() -> AppExit {
                     limbs::LimbsPlugin,
                     pools::PoolsPlugin,
                     ice::IcePlugin,
-                    (pit::PitPlugin, landmarks::LandmarksPlugin, webs::WebsPlugin),
+                    (
+                        pit::PitPlugin,
+                        strike::StrikePlugin,
+                        landmarks::LandmarksPlugin,
+                        webs::WebsPlugin,
+                    ),
                     (space::SpacePlugin, wind::WindPlugin),
                     wormholes::WormholesPlugin,
                 ),
