@@ -12,8 +12,10 @@
 //!
 //! A click on a position stands for the choices that must come before it when only one way to
 //! get there is legal: in a game where a stone is placed by choosing the stone and then the cell,
-//! a click on the cell is enough (the web page takes such forced choices by itself too). The
-//! selection that ends the impulse is previewed, and waits for the player to confirm it.
+//! a click on the cell is enough. What every selection still possible begins with is filled in,
+//! but no selection is made without a gesture of the player's, even where only one is left
+//! (Bingle's ADR 0190). The selection that ends the impulse is previewed, and waits for the
+//! player to confirm it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -247,11 +249,6 @@ pub struct Turn {
     pub unseen: Vec<String>,
     /// The game's kinds of piece, by which a selection says what it puts down.
     pub kinds: Kinds,
-    /// Whether every selection is the player's to make, even where it is the only one (the
-    /// game's look's `[play] choose_alone`): what would be taken for them is a choice of its
-    /// own to click. Only what every selection begins with and the player still chooses after
-    /// (a click on where, or which of several) is taken: nothing is made without them.
-    pub choose_alone: bool,
     /// The first choices of the selections that are sent as soon as they make a whole move (the
     /// game's look's `[play] at_once`).
     pub at_once: Vec<String>,
@@ -329,7 +326,6 @@ impl Turn {
             gives: Vec::new(),
             unseen: Vec::new(),
             kinds: Kinds::default(),
-            choose_alone: false,
             at_once: Vec::new(),
             menus: Vec::new(),
             lifted_off: BTreeSet::new(),
@@ -1300,7 +1296,6 @@ impl Turn {
             gives: self.gives.clone(),
             unseen: self.unseen.clone(),
             kinds: self.kinds.clone(),
-            choose_alone: self.choose_alone,
             at_once: self.at_once.clone(),
             menus: self.menus.clone(),
             ..Turn::new(self.asked_at)
@@ -1881,6 +1876,12 @@ impl Turn {
         !next.is_empty() && next.iter().all(|(_, g)| g.is_pos())
     }
 
+    /// The choice made last towards the selection, where a click on a position comes next.
+    pub fn chosen(&self) -> Option<&str> {
+        let last = self.gestures.last().filter(|g| !g.is_pos())?;
+        self.asks_for_a_position().then_some(last.value.as_str())
+    }
+
     /// Each selection the gestures made so far could still become, with the gesture that comes
     /// next towards it, while the player is choosing (the action panel's icons stand for them).
     pub fn next_gestures(&self) -> Vec<(&LegalSelection, &Gesture)> {
@@ -2134,26 +2135,18 @@ impl Turn {
         self.taken = None;
         self.lifted = false;
         self.gestures.clear();
-        self.take_forced();
-        // Where what was taken would make the whole selection, none of it is: the player makes
-        // it (its first choice is a button, *Play* or a tile; the rest follows it).
-        if self.choose_alone && self.spelled_out() {
-            self.gestures.clear();
-        }
+        // The choice that would make one whole is offered as it would be among several.
+        self.take_shared(true);
         self.forced = self.gestures.len();
-    }
-
-    /// Whether the gestures made spell out exactly one selection, whole.
-    fn spelled_out(&self) -> bool {
-        let mut matching = self.matching();
-        matches!(
-            (matching.next(), matching.next()),
-            (Some(only), None) if only.gestures.len() == self.gestures.len()
-        )
     }
 
     /// Takes a choice from a list for the player when every selection still possible makes it.
     fn take_forced(&mut self) {
+        self.take_shared(false);
+    }
+
+    /// As `take_forced`; `but_last`, none that would make a selection whole.
+    fn take_shared(&mut self, but_last: bool) {
         if self.clicks_only {
             return;
         }
@@ -2165,7 +2158,9 @@ impl Turn {
                     Some(Some(first))
                         if !first.is_pos()
                             && !self.keep.contains(&first.value)
-                            && next.all(|g| g == Some(first)) =>
+                            && next.all(|g| g == Some(first))
+                            && !(but_last
+                                && self.matching().any(|o| o.gestures.len() == n + 1)) =>
                     {
                         first.clone()
                     }
@@ -2349,7 +2344,6 @@ pub(crate) fn start_turn(
                 .table
                 .as_ref()
                 .and_then(|t| Some(&appearances.as_ref()?.for_game(&t.info.id)?.play));
-            turn.choose_alone = play.is_some_and(|p| p.choose_alone);
             turn.at_once = play.map(|p| p.at_once.clone()).unwrap_or_default();
             turn.keep = panel
                 .and_then(|p| p.offer.as_ref())
@@ -3532,10 +3526,11 @@ mod tests {
             "not choosing"
         );
 
-        // Without, the one way is taken, and the whole move waits for the player.
+        // Without, a click makes the rest of the one way, and the whole move waits for the player.
         let mut t = Turn::new(1);
-        t.answered(answer(3, vec![card(&["from-t1-1", "to-f"])]));
-        assert_eq!(t.stage, Stage::Asking, "taken and made");
+        let two = vec![card(&["from-t1-1", "to-f"]), card(&["from-t2-1", "to-f"])];
+        t.answered(answer(3, two));
+        assert_eq!(t.gesture(&g("action", "from-t1-1")), Outcome::Ask);
         assert_eq!(t.answered(complete(3)), Outcome::Changed);
         assert_eq!(t.stage, Stage::Ready);
 
@@ -4669,20 +4664,6 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_not_kept_is_taken_when_it_is_the_only_one() {
-        let mut t = Turn::new(1);
-        t.answered(answer(1, vec![burn()]));
-        assert!(t.gestures.is_empty());
-        assert_eq!(
-            t.made
-                .iter()
-                .map(|s| s.notation.as_str())
-                .collect::<Vec<_>>(),
-            ["burn"]
-        );
-    }
-
-    #[test]
     fn play_ends_a_chain_that_may_end_or_go_on_and_sends_it_once_whole() {
         let mut t = Turn::new(1);
         t.answered(answer(1, chains()));
@@ -4854,7 +4835,6 @@ mod tests {
         };
         let mut t = Turn::new(1);
         t.submit = vec!["done".into()];
-        t.choose_alone = true;
         t.ending = Ending::of(&look, &in_turn(says));
         assert!(t.ending.is_some());
         t
@@ -4963,43 +4943,35 @@ mod tests {
     }
 
     #[test]
-    fn where_the_look_says_so_a_lone_selection_is_the_players_to_make() {
+    fn the_only_selection_is_the_players_to_make() {
+        // The only selection waits as a choice on the panel, its last one shown.
         let lone = || vec![sel("give/b", None, &[("action", "give"), ("seat", "b")])];
-        // As ever, the only selection there is is made for the player, who then plays it.
         let mut t = Turn::new(1);
-        assert_eq!(t.answered(answer(1, lone())), Outcome::Ask);
-        // Where the look says every selection is the player's, it waits as a choice of its
-        // own, on the panel, and its first click makes the rest of it.
-        let mut t = Turn::new(1);
-        t.choose_alone = true;
         assert_eq!(t.answered(answer(1, lone())), Outcome::Changed);
         assert_eq!(t.stage, Stage::Choosing);
-        assert_eq!(t.panel_choices(), [g("action", "give")]);
-        assert_eq!(t.gesture(&g("action", "give")), Outcome::Ask);
+        assert_eq!(t.panel_choices(), [g("seat", "b")]);
+        assert_eq!(t.gesture(&g("seat", "b")), Outcome::Ask);
         assert_eq!(t.made_notations(), ["give/b"]);
-        // So does a turn begun again, and a choice that ends the turn: *Play* makes it.
+        // So is a choice that ends the turn: *Play* makes it.
         let mut t = Turn::new(1);
-        t.choose_alone = true;
-        let mut t = t.afresh();
         t.submit = vec!["done".into()];
         let done = vec![sel("done", None, &[("action", "done")])];
         assert_eq!(t.answered(answer(1, done)), Outcome::Changed);
         assert!(t.can_play() && !t.can_send());
         assert_eq!(t.end(), Outcome::Ask);
         assert_eq!(t.answered(complete(1)), Outcome::Submit);
-        // What every selection begins with, after which the player still chooses, is taken:
-        // a unit whose only move is a click on where it goes, or which of several.
+        // What every selection begins with, after which the player still chooses, is filled in:
+        // the one position a unit may go to, or which of several is lost.
         let mut t = Turn::new(1);
-        t.choose_alone = true;
-        let to = vec![
-            sel("go/a1", Some("a1"), &[("piece", "scout"), ("pos", "a1")]),
-            sel("go/b2", Some("b2"), &[("piece", "scout"), ("pos", "b2")]),
-        ];
+        let to = vec![sel(
+            "go/a1",
+            Some("a1"),
+            &[("piece", "scout"), ("pos", "a1")],
+        )];
         assert_eq!(t.answered(answer(1, to)), Outcome::Changed);
         assert_eq!(t.gestures, [g("piece", "scout")]);
-        assert_eq!(t.gesture(&g("pos", "b2")), Outcome::Ask);
+        assert_eq!(t.gesture(&g("pos", "a1")), Outcome::Ask);
         let mut t = Turn::new(1);
-        t.choose_alone = true;
         let which = vec![
             sel("lose/a", None, &[("action", "lose"), ("unit", "a")]),
             sel("lose/b", None, &[("action", "lose"), ("unit", "b")]),

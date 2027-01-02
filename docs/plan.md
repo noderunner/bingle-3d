@@ -3032,6 +3032,20 @@ only a prefix the player could not choose differently, and it never makes a sele
 them. Only where a look asks: in a game of one action a turn (a stone placed, a pass when
 nothing else is legal), the old way saves a click and hides no choice that matters.
 
+Since 2027-01-02 it is so in every game, whatever its look says (Bingle's ADR 0190, *The only
+move is the player's to make*), and what is left to the player is the selection's last choice
+(*to whom*), shown as it would be among several, in place of its first. `choose_alone` is still
+read, for the looks that have it, and does nothing.
+
+### A choice of what a badge's piece is (2027-01-02)
+
+Where a choice's positions were lit, a player who had to choose among structures (one of the
+gates a power goes by) saw whole areas lit, and had to find the gate in each. A look's
+`[play.on_badges]` (format 112) names such choices, by their values, and the keys of the badges
+whose pieces they are of: once the choice is made, and while it is pointed at on the panel, those
+pieces glow in the seat's paint (`board::glow_badges`, `aura.rs`) and their positions are not lit.
+A badge's piece was already a click on its position, so nothing else changes.
+
 ### Following the other seats' turns (2026-12-13)
 
 The maintainer, after playing against three bots: the banners help a little, but several bot
