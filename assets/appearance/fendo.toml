@@ -67,3 +67,9 @@ wood = "cherry"
 tint = [0.50, 0.40, 0.36]
 clearcoat = 0.2
 clearcoat_roughness = 0.35
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"fendo" = "pictures/cards/fendo.png"
+"fendo-11" = "pictures/cards/fendo-11.png"
+"fendo-9" = "pictures/cards/fendo-9.png"

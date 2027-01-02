@@ -395,6 +395,7 @@ const OTHER_VALUED: &[&str] = &[
     "--test-hand",
     "--frames",
     "--screenshot",
+    "--card-pictures",
     // The new program's would be written over the old one's.
     "--telemetry",
     "--updated-from",

@@ -133,6 +133,30 @@ How the client reads them:
   carry a normal or a roughness map, which only work against the look. The previews
   (`matlib.py`) draw either as any other material: see one in the client (`--showcase`).
 
+## The pictures on the games' cards
+
+The main screen shows each game by a picture of it in play, a PNG in `pictures/cards/`. The client draws them, with
+the code that lays a table, so they are made with a script of their own and not with Blender:
+
+```sh
+python3 assets-src/card_pictures.py            # the games whose look has changed since
+python3 assets-src/card_pictures.py --all      # every game
+```
+
+It runs a Bingle built from the checkout beside this one, which says where each game's pieces stand, and this
+client against it (`--card-pictures`), in a window on a machine with a graphics card. It makes each picture a PNG of
+256 colors with ffmpeg (440 pixels a side, about 90 kB), names it in the game's look (`[card.pictures]`) and in
+`src/assets.rs`, and writes down in `card_pictures.json` what it was drawn from. Games that look alike share a file,
+and a picture that comes out as it was is left alone, as is one made otherwise that a look names (no PNG in
+`pictures/cards/`).
+
+**Run it when `cargo test -- picture_record::` says so**: a game with a look has no picture, or its look, one of the
+models or textures that names, or how the client draws a picture (`DRAWN`) has changed. A test cannot see a position
+changed in Bingle: name the game then. A game with no look of its own goes into `appearance/standard.toml`.
+
+For looks in private folders, `--looks DIR... --record FILE`, each a folder as the client reads one, and
+`--tags` for the Bingle that has their games.
+
 ## A piece
 
 A game's appearance file (`assets/appearance/*.toml`) names a model for each kind of piece, by

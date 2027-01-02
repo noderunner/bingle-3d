@@ -137,6 +137,11 @@ Options:
                      file (JSON, an object a line), with a summary at its end: to
                      find which frames are slow and why. Nothing is sent anywhere, and
                      the file names no player, server or game
+  --card-pictures DIR
+                     draw the picture on the card of each game of the server's that has a
+                     look into this folder, with a record of what each was drawn from, and
+                     quit; a game the record there is right for is left out (for
+                     assets-src/card_pictures.py, which makes the files the main screen shows)
   --frames N         quit after N frames (for scripts and CI)
   --screenshot PATH  save a PNG of the window at the last frame, then quit
                      (at frame 60 unless --frames says otherwise)
@@ -252,6 +257,8 @@ pub struct Options {
     pub frame_times: bool,
     /// `--telemetry`: the file every frame is written down in (`telemetry.rs`).
     pub telemetry: Option<PathBuf>,
+    /// `--card-pictures`: the folder every game's picture is drawn into (`card_pictures.rs`).
+    pub card_pictures: Option<PathBuf>,
     pub help: bool,
     /// `--version`: print `bingle-3d <version>` and quit.
     pub version: bool,
@@ -401,6 +408,9 @@ impl Options {
                 "--legal-moves" => opts.legal_moves = true,
                 "--frame-times" => opts.frame_times = true,
                 "--telemetry" => opts.telemetry = Some(PathBuf::from(value("a file path")?)),
+                "--card-pictures" => {
+                    opts.card_pictures = Some(PathBuf::from(value("a folder")?));
+                }
                 "--showcase" => opts.showcase = true,
                 "--models" => {
                     let v = value("the models to show")?;
@@ -547,11 +557,13 @@ impl Options {
         !self.vr && !self.desktop && self.last_frame().is_none() && self.models.is_none()
     }
 
-    /// The frame to stop at, if the run is limited: `--frames`, or the default screenshot frame.
+    /// The frame to stop at, if the run is limited: `--frames`, or the default screenshot frame. A run that
+    /// draws the cards' pictures (`--card-pictures`) is a script's too, and ends by itself once they are.
     pub fn last_frame(&self) -> Option<u32> {
         match (self.frames, &self.screenshot) {
             (Some(n), _) => Some(n),
             (None, Some(_)) => Some(DEFAULT_SCREENSHOT_FRAME),
+            (None, None) if self.card_pictures.is_some() => Some(u32::MAX),
             (None, None) => None,
         }
     }
@@ -615,6 +627,14 @@ mod tests {
             Some(PathBuf::from("t.jsonl"))
         );
         assert!(parse(&["--telemetry"]).is_err());
+    }
+
+    #[test]
+    fn the_cards_pictures_are_a_scripts_to_draw() {
+        let opts = parse(&["--card-pictures", "out"]).unwrap();
+        assert_eq!(opts.card_pictures, Some(PathBuf::from("out")));
+        assert!(opts.last_frame().is_some() && !opts.looks_for_headset());
+        assert!(parse(&["--card-pictures"]).is_err());
     }
 
     #[test]

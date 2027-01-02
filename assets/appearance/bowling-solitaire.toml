@@ -75,3 +75,7 @@ click = "ball-3"
 [cards.piles.gone]
 at = [0.25, -0.049]
 spread = "fanned"
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"bowling-solitaire" = "pictures/cards/bowling-solitaire.png"

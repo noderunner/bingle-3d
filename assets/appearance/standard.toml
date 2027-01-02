@@ -1,0 +1,22 @@
+# Games drawn in the standard look: nothing here but their cards' pictures.
+games = [
+    "ataxx",
+    "freecell",
+    "grand-dice-chess",
+    "solitaire",
+    "solitaire-draw-3",
+    "spider",
+    "spider-1",
+    "spider-2",
+]
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"ataxx" = "pictures/cards/ataxx.png"
+"freecell" = "pictures/cards/freecell.png"
+"grand-dice-chess" = "pictures/cards/grand-dice-chess.png"
+"solitaire" = "pictures/cards/solitaire.png"
+"solitaire-draw-3" = "pictures/cards/solitaire-draw-3.png"
+"spider" = "pictures/cards/spider.png"
+"spider-1" = "pictures/cards/spider-1.png"
+"spider-2" = "pictures/cards/spider-2.png"

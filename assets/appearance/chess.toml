@@ -98,3 +98,12 @@ clearcoat_roughness = 0.25
 tint = [0.70, 0.10, 0.08]
 roughness = 0.8
 reflectance = 0.2
+
+# Made by bingle-3d's assets-src/card_pictures.py, which writes this table too.
+[card.pictures]
+"chess" = "pictures/cards/chess.png"
+"chess-960" = "pictures/cards/chess-960.png"
+"chess-alice" = "pictures/cards/chess-alice.png"
+"chess-antichess" = "pictures/cards/chess.png"
+"chess-atomic" = "pictures/cards/chess.png"
+"chess-crazyhouse" = "pictures/cards/chess.png"

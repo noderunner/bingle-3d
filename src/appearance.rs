@@ -62,9 +62,10 @@
 //! - `bowls`: a bowl of its stones for each seat, beside the board: the bowl's model, the heap of
 //!   stones in it, and the material the bowl is made of;
 //! - `card.pictures.<game id>`: the picture on the game's card in the main screen's list (an
-//!   image under `pictures/`), for a game the client does not draw one of (`card_pictures.rs`:
-//!   the server sends nothing to draw it from, or the look is a server's and only its picture
-//!   has been fetched yet); a game with neither has a blank space there;
+//!   image under `pictures/`), made by `assets-src/card_pictures.py`, which writes this table too;
+//!   shown until the client has drawn one of its own (`card_pictures.rs`), and for a game it does
+//!   not draw (the server sends nothing to draw it from, or the look is a server's and only its
+//!   picture has been fetched yet); a game with neither has a blank space there;
 //! - `card.frame`: what the picture the client draws frames: the whole `board` (the default),
 //!   or only the sample's `pieces`, close, for a game whose sample is a few pieces to show;
 //! - `tints.<key>`: how a position the view tints with a key of the game's legend is drawn
@@ -10105,12 +10106,17 @@ mod tests {
     }
 
     #[test]
-    fn the_clients_own_looks_name_no_card_picture_since_it_draws_them() {
+    fn the_clients_own_looks_name_their_games_card_pictures() {
         let all = Appearances::built_in();
         for look in &all.0 {
-            assert!(look.card.pictures.is_empty(), "{:?}", look.games);
+            assert!(!look.card.pictures.is_empty(), "{:?}", look.games);
+            for (game, picture) in &look.card.pictures {
+                assert!(look.games.contains(game), "{game}");
+                assert!(assets::exists(picture), "{picture}");
+            }
         }
-        assert_eq!(all.card_picture("go-9x9"), None);
+        let go = Some("pictures/cards/go-9x9.png");
+        assert_eq!(all.card_picture("go-9x9"), go);
         assert_eq!(all.card_picture("no-such-game"), None);
     }
 

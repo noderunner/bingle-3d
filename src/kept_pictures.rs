@@ -277,6 +277,11 @@ fn parts<'a>(key: &str, bytes: &'a [u8]) -> Result<(&'a str, &'a str, &'a [u8]),
 
 /// A picture's file.
 fn pack(key: &str, sample: &str, said: &str, pixels: Vec<u8>) -> Result<Vec<u8>, String> {
+    whole(key, sample, said, &png(pixels)?)
+}
+
+/// A picture as a PNG, of its pixels (red, green, blue and alpha, of which the last is left out).
+pub fn png(pixels: Vec<u8>) -> Result<Vec<u8>, String> {
     if pixels.len() != (PIXELS * PIXELS * 4) as usize {
         return Err(format!("{} bytes of pixels", pixels.len()));
     }
@@ -300,7 +305,7 @@ fn pack(key: &str, sample: &str, said: &str, pixels: Vec<u8>) -> Result<Vec<u8>,
         .ok_or("no PNG in this build")?;
     let mut png = io::Cursor::new(Vec::new());
     rgb.write_to(&mut png, format).map_err(|e| e.to_string())?;
-    whole(key, sample, said, &png.into_inner())
+    Ok(png.into_inner())
 }
 
 /// What a picture's file holds: what it was drawn from and the picture, checked before it is
